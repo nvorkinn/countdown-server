@@ -189,9 +189,8 @@ def _token_for_sub(http: requests.Session) -> Session:
     """Ask radio.nrk.no's session for an access token for the person signed in (`_`), as its pages do."""
     _check(_send(http, "POST", f"{LOGIN_BASE}/auth/csrf_init", "the session"), "the session")
     _check(_send(http, "GET", f"{LOGIN_BASE}/auth/contextinfo", "the session"), "the session")
-    answer = _json(
-        _check(_send(http, "POST", f"{LOGIN_BASE}/auth/session/tokenforsub/_", "the token"), "the token"), "the token"
-    )
+    response = _check(_send(http, "POST", f"{LOGIN_BASE}/auth/session/tokenforsub/_", "the token"), "the token")
+    answer = _json(response, "the token")
     session = answer.get("session") if isinstance(answer, dict) else None
     if not isinstance(session, dict) or answer.get("state") not in {None, "LoggedIn"}:
         msg = "NRK's session isn't signed in"
@@ -205,7 +204,10 @@ def _token_for_sub(http: requests.Session) -> Session:
         expiry = None
         if isinstance(expires_in, int | float) and not isinstance(expires_in, bool):
             expiry = time.time() + expires_in
-    cookie = http.cookies.get(SESSION_COOKIE, domain="radio.nrk.no") or http.cookies.get(SESSION_COOKIE)
+    # The one this answer set, else the one the session had (the jar can hold it for radio.nrk.no and .radio.nrk.no).
+    cookie = response.cookies.get(SESSION_COOKIE) or next(
+        (c.value for c in reversed(list(http.cookies)) if c.name == SESSION_COOKIE and c.value), None
+    )
     if not (isinstance(token, str) and token and isinstance(user_id, str) and user_id and expiry and cookie):
         msg = "NRK's token answer is missing a part"
         raise NrkError(msg)

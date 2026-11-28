@@ -8,6 +8,7 @@ while the stream is open.
 import json
 
 import pytest
+from countdown_api import fixtures
 from countdown_api.models import DeviceFeedEvent
 from pydantic import TypeAdapter
 
@@ -78,10 +79,12 @@ def test_it_opens_with_each_panel_as_the_route_answers_it(client, device, clock)
     messages = _messages(response)
     assert messages[0] == {"retry": str(feed.RETRY_MS)}
     events = _events(messages)
-    assert events[:3] == [
+    assert events[:4] == [
         ("weather", PANELS["weather"]),
         ("arrivals", PANELS["arrivals"]),
         ("notices", PANELS["notices"]),
+        # Nothing stored for it yet.
+        ("podcasts", {"fetched_at": None, "shows": []}),
     ]
     for name, data in events:
         TypeAdapter(DeviceFeedEvent).validate_python({"event": name, "data": data})
@@ -108,7 +111,7 @@ def test_a_norwegian_devices_notices_are_its_places_weather_warnings_as_getnotic
 def test_nothing_changing_sends_only_pings_and_it_ends_after_its_lifetime(client, device, clock):
     messages = _messages(client.get("/api/devices/feed", headers=_auth()))
 
-    assert len(_events(messages)) == 3
+    assert len(_events(messages)) == 4
     pings = [m for m in messages if "comment" in m]
     assert pings
     assert {m["comment"] for m in pings} == {"ping"}
@@ -128,8 +131,8 @@ def test_a_change_sends_that_panel_again_and_only_it(app, client, device, clock)
     clock.between = provider_writes
     events = _events(_messages(client.get("/api/devices/feed", headers=_auth())))
 
-    assert [name for name, _ in events] == ["weather", "arrivals", "notices", "arrivals"]
-    sent = {s["id"]: s["departures"] for s in events[3][1]["stops"]}
+    assert [name for name, _ in events] == ["weather", "arrivals", "notices", "podcasts", "arrivals"]
+    sent = {s["id"]: s["departures"] for s in events[4][1]["stops"]}
     assert sent[later["stop_id"]] == later
 
 
@@ -141,7 +144,7 @@ def test_it_ends_when_the_store_goes_down(app, client, device, clock):
     clock.between = store_fails
     messages = _messages(client.get("/api/devices/feed", headers=_auth()))
 
-    assert len(_events(messages)) == 3
+    assert len(_events(messages)) == 4
     assert clock.now == 1000 + 3 * feed.POLL_S
 
 
@@ -162,3 +165,13 @@ def test_a_touchscreen_origin_may_read_it(app, client, device, clock):
     response = client.get("/api/devices/feed", headers={**_auth(), "Origin": origin})
 
     assert response.headers["Access-Control-Allow-Origin"] == origin
+
+
+def test_its_podcasts_are_the_ones_getpodcasts_answers(app, client, device, clock):
+    podcasts = fixtures.load("podcasts.json")
+    app.extensions["redis"].strings[f"v1:podcasts:{device}"] = json.dumps(podcasts["value"])
+
+    events = _events(_messages(client.get("/api/devices/feed", headers=_auth())))
+
+    assert [data for name, data in events if name == "podcasts"] == [podcasts["value"]]
+    assert client.get("/api/devices/podcasts", headers=_auth()).get_json() == podcasts["value"]
