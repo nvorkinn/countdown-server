@@ -205,6 +205,10 @@ LYRICS_SIZES = {"small": "Small", "medium": "Medium", "large": "Large", "x-large
 LYRICS_ALIGNS = {"left": "Left", "center": "Centre", "right": "Right"}
 # How many days ahead a touchscreen's notice board mentions the next holiday (DeviceConfig.holidays_days_ahead).
 HOLIDAYS_DAYS_AHEAD = {"2": "2 days", "4": "4 days", "7": "1 week", "14": "2 weeks"}
+# How many Home Assistant lights a touchscreen may control, and the longest name one is given (the contract's
+# TouchscreenLights and TouchscreenLight).
+LIGHTS_MAX = 32
+LIGHT_NAME_MAX = 40
 SCREEN_SLEEP_MINUTES = {"0": "Never", "2": "2 minutes", "5": "5 minutes", "15": "15 minutes", "30": "30 minutes"}
 # How bright a touchscreen's screen may be set, as a percentage: the least and the most (the contract's brightness).
 SCREEN_BRIGHTNESS = (10, 100)
@@ -388,6 +392,10 @@ class DeviceConfig(Model):
     # How many days before a bank or public holiday the touchscreen's notice board mentions it (the config's
     # `holidays`), one of HOLIDAYS_DAYS_AHEAD.
     holidays_days_ahead: Mapped[HolidaysDaysAhead] = mapped_column(Integer, default=7, server_default=text("7"))
+    # The Home Assistant lights the touchscreen may control (the config's `lights`, TouchscreenLights), as the contract
+    # spells them: {"home_assistant_url": ..., "entities": [{"entity_id": ..., "name": ...}]}, a light's name left out
+    # when it has none. None for none: no light controls. No secret: Home Assistant's token is never here.
+    lights: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
     device: Mapped[Device] = relationship(back_populates="config")
 

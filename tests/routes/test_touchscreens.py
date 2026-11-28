@@ -173,6 +173,8 @@ def test_a_touchscreen_gets_no_pairing_code(app, client):
     }
     assert response.get_json()["lyrics"] == {"size": "medium", "align": "left"}
     assert response.get_json()["holidays"] == {"days_ahead": 7}
+    # And no light controls, until its owner chooses its lights.
+    assert response.get_json()["lights"] is None
 
 
 def test_a_paired_touchscreen_gets_its_config_with_its_settings(app, client):
@@ -184,6 +186,7 @@ def test_a_paired_touchscreen_gets_its_config_with_its_settings(app, client):
         config.screen_brightness, config.quiet_hours_on = 80, True
         config.lyrics_size, config.lyrics_align = "large", "center"
         config.holidays_days_ahead = 4
+        config.lights = TOUCHSCREEN["config"]["lights"]
         db.session.commit()
 
     response = client.get(CONFIG_URL, headers=_auth())
@@ -197,6 +200,8 @@ def test_a_paired_touchscreen_gets_its_config_with_its_settings(app, client):
     assert body["display"] == TOUCHSCREEN["config"]["display"]
     assert body["lyrics"] == TOUCHSCREEN["config"]["lyrics"]
     assert body["holidays"] == TOUCHSCREEN["config"]["holidays"]
+    # Its lights as its owner listed them: one without a name of its own has no `name`, never a null one.
+    assert body["lights"] == TOUCHSCREEN["config"]["lights"]
     CONFIGS.validate_python(body)
 
 
@@ -225,6 +230,7 @@ def test_a_paired_touchscreen_saves_its_own_settings(app, client):
         display=TOUCHSCREEN["save"]["display"],
         lyrics=TOUCHSCREEN["save"]["lyrics"],
         holidays=TOUCHSCREEN["save"]["holidays"],
+        lights=TOUCHSCREEN["save"]["lights"],
     )
 
     response = client.put(CONFIG_URL, json=sent, headers=_auth())
@@ -233,6 +239,7 @@ def test_a_paired_touchscreen_saves_its_own_settings(app, client):
     assert response.get_json() == sent
     with app.app_context():
         config = db.session.get_one(DeviceConfig, device_id)
+        assert config.lights == TOUCHSCREEN["save"]["lights"]
         assert (config.theme, config.theme_colour, config.screen_sleep_minutes) == ("night", "violet", 30)
         assert config.theme_dynamic
         assert config.clock_format == "12h"
@@ -290,6 +297,48 @@ def test_a_save_without_lyrics_keeps_how_they_show(app, client):
 
     assert response.status_code == 200
     assert response.get_json()["lyrics"] == {"size": "small", "align": "right"}
+
+
+def test_a_save_without_lights_keeps_them_and_a_null_turns_them_off(app, client):
+    device_id = _paired(app, client)
+    with app.app_context():
+        db.session.get_one(DeviceConfig, device_id).lights = TOUCHSCREEN["config"]["lights"]
+        db.session.commit()
+    # An older touchscreen's save, from before the config had lights.
+    sent = {key: value for key, value in _saved_with(client, clock_format="12h").items() if key != "lights"}
+
+    response = client.put(CONFIG_URL, json=sent, headers=_auth())
+
+    assert response.status_code == 200
+    assert response.get_json()["lights"] == TOUCHSCREEN["config"]["lights"]
+    # Sent as they came, they stay; sent as null, there are no light controls any more.
+    assert client.put(CONFIG_URL, json=_saved_with(client), headers=_auth()).status_code == 200
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, device_id).lights == TOUCHSCREEN["config"]["lights"]
+    response = client.put(CONFIG_URL, json=_saved_with(client, lights=None), headers=_auth())
+    assert (response.status_code, response.get_json()["lights"]) == (200, None)
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, device_id).lights is None
+
+
+def test_a_save_with_lights_the_contract_or_the_server_doesnt_allow_is_refused(app, client):
+    device_id = _paired(app, client)
+    lights = TOUCHSCREEN["save"]["lights"]
+
+    for wrong in (
+        {**lights, "entities": [{"entity_id": "sensor.kitchen"}]},
+        {"entities": []},
+        # A uri, but not where a Home Assistant is; and never one with a login in it.
+        {**lights, "home_assistant_url": "ftp://homeassistant.local"},
+        {**lights, "home_assistant_url": "https://owner:secret@homeassistant.local:8123"},
+    ):
+        response = client.put(CONFIG_URL, json=_saved_with(client, clock_format="12h", lights=wrong), headers=_auth())
+        assert response.status_code == 400
+
+    # Nothing of a refused save is kept, its clock format included.
+    with app.app_context():
+        config = db.session.get_one(DeviceConfig, device_id)
+        assert (config.lights, config.clock_format) == (None, "24h")
 
 
 def _parcels_on(app, client, device_id):
@@ -501,7 +550,7 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
     html = client.get("/device").get_data(as_text=True)
 
     # What the tablet shows (the time format, departures, weather, notice board and parcels), then its own style,
-    # display, lyrics and how soon it mentions a holiday.
+    # display, lyrics, how soon it mentions a holiday and the lights it may control.
     titles = re.findall(r'<h2 class="card-title">([^<]+)</h2>', html)
     assert titles == [
         "General",
@@ -513,8 +562,13 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
         "Display",
         "Synced Lyrics",
         "Bank holidays",
+        "Lights",
         "Screen",
     ]
+    # No lights yet: an empty address, and no light in the list but the row a new one is made from.
+    assert re.findall(r'name="lights_home_assistant_url"\s+value="([^"]*)"', html) == [""]
+    assert "No lights yet" in html
+    assert len(re.findall(r'name="lights_entity_id"', html)) == 1
     assert re.findall(r'id="lyrics_size_([\w-]+)"[^>]*checked', html) == ["medium"]
     assert re.findall(r'id="lyrics_align_(\w+)"[^>]*checked', html) == ["left"]
     # Its language, and as its music is its own, no integrations but its parcel notices.
@@ -542,6 +596,38 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
     # Nor the tour, whose pictures are an e-paper screen's.
     assert "tourStart" not in html
     assert "config_tour.js" not in html
+
+
+def test_a_touchscreens_page_lists_the_lights_it_may_control(app, client):
+    device_id = _paired(app, client)
+    with app.app_context():
+        db.session.get_one(DeviceConfig, device_id).lights = TOUCHSCREEN["config"]["lights"]
+        db.session.commit()
+
+    html = client.get("/device").get_data(as_text=True)
+
+    # The address, then each light in its owner's order with its name, if it has one; the last is a new light's row.
+    assert re.findall(r'name="lights_home_assistant_url"\s+value="([^"]*)"', html) == [
+        "http://homeassistant.local:8123"
+    ]
+    assert re.findall(r'name="lights_entity_id" value="([^"]*)"', html) == [
+        "light.kitchen_ceiling",
+        "group.living_room_lamps",
+        "switch.reading_lamp",
+        "",
+    ]
+    assert re.findall(r'name="lights_name" value="([^"]*)"', html) == ["", "Living room", "Reading lamp", ""]
+    assert "No lights yet" not in html
+    assert "static/touchscreen_lights.js" in html
+    # Up to as many as the contract takes, and nowhere to put Home Assistant's token: the section has no secret.
+    assert 'data-max="32"' in html
+    lights = html[html.index('data-section="lights"') :].split("</section>")[0]
+    assert set(re.findall(r'<input[^>]*\sname="([^"]+)"', lights)) == {
+        "lights_home_assistant_url",
+        "lights_entity_id",
+        "lights_name",
+    }
+    assert 'type="password"' not in lights
 
 
 def test_a_touchscreen_that_can_set_its_brightness_has_the_setting_on_its_page(app, client):
@@ -581,6 +667,16 @@ def test_a_devices_page_shows_what_it_said_at_registration_but_cant_change_it(ap
         assert f"<code>{device_id}</code>" in facts
         # Shown, never a field.
         assert "<input" not in facts
+
+
+def test_an_epaper_screens_page_has_no_lights(paired_client):
+    client, _, _ = paired_client
+
+    html = client.get("/device").get_data(as_text=True)
+
+    assert 'data-section="lights"' not in html
+    assert "lights_home_assistant_url" not in html
+    assert "touchscreen_lights.js" not in html
 
 
 def test_an_epaper_screens_page_has_no_touchscreen_settings(paired_client):
