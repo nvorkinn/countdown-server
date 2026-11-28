@@ -175,6 +175,24 @@ services:
     environment: *redis-url
     stop_grace_period: 30s
 
+  # The NRK provider (broker/providers/nrk.py): each touchscreen's NRK podcasts, with its owner's favourites and
+  # listening progress, into Redis every quarter of an hour. It starts the broker's app and writes renewed NRK tokens
+  # back, so the data volume is writable here.
+  nrk-provider:
+    <<: *release-image
+    image: ghcr.io/nvorkinn/countdown-server:${COUNTDOWN_SERVER_VERSION:-latest}
+    container_name: nrk-provider
+    logging: *logging
+    command: ["python", "-m", "broker.providers.nrk"]
+    volumes:
+      - broker_data:/app/data
+    env_file:
+      - broker.env
+      - redis.env
+      - settings.env
+    environment: *redis-url
+    stop_grace_period: 30s
+
   # The developer provider (broker/providers/developer.py): each screen's developer panel (GitHub and AI plans) into
   # Redis, and a pace hint while a release runs. It opens the database read-only (loop.read_only_app), so
   # the data volume is mounted :ro.
