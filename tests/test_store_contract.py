@@ -18,8 +18,8 @@ from countdown_api.models import BackgroundPlace
 
 from broker import album_art
 from broker.db import db
-from broker.models import Device, DeviceConfig, GlowmarktCredentials, ParcelKey
-from broker.providers import developer, glow, loop, music, parcel
+from broker.models import Device, DeviceConfig, GlowmarktCredentials, NrkSession, ParcelKey
+from broker.providers import developer, glow, loop, music, nrk, parcel
 from broker.routes import pages
 from broker.services import config_store, device_keys, frame_record, pace, pairing, pairing_key, render_jobs
 from tests.conftest import account_of
@@ -48,6 +48,7 @@ def test_the_keys_are_the_contracts():
     assert developer.pace_key(device_id) == pace.key("developer", device_id) == store_keys.pace("developer", device_id)
     assert parcel.parcels_key(device_id) == store_keys.parcels(device_id)
     assert parcel.status_key(device_id) == store_keys.parcels_status(device_id)
+    assert device_keys.podcasts(device_id) == [store_keys.podcasts(device_id)]
     url = "https://i.scdn.co/image/ab01300"
     assert album_art.art_key(url) == store_keys.album_art(url)
     assert device_keys.music(device_id) == [store_keys.spotify(device_id), store_keys.spotify_top(device_id)]
@@ -66,12 +67,14 @@ def test_the_ttls_are_the_contracts():
     assert developer.PACE_TTL_S == store_keys.PACE_TTL_S == 60
     assert parcel.TTL_S == store_keys.PARCELS_TTL_S == 12 * 60 * 60
     assert parcel.STATUS_TTL_S == store_keys.PARCELS_STATUS_TTL_S == 24 * 60 * 60
+    assert nrk.TTL_S == store_keys.PODCASTS_TTL_S == 24 * nrk.INTERVAL_S
 
 
 def _add_example_devices(app) -> None:
     """Add the devices of config_store.json (paired, Glowmarkt and Parcel linked) and pairing_key.json (unpaired).
 
-    And touchscreen.json's touchscreen, paired: it has no `settings`, so its row is what its `config` shows.
+    And touchscreen.json's touchscreen, paired: it has no `settings`, so its row is what its `config` shows. Its
+    owner's account has NRK linked, and its podcasts are on (their default), so it's in v1:sub:nrk.
     """
     with app.app_context():
         now = datetime.now(UTC)
@@ -89,6 +92,9 @@ def _add_example_devices(app) -> None:
         parcel_key = ParcelKey(user_id=account_of(CONFIG["device_id"]))
         parcel_key.key = "parcel-key"
         db.session.add(parcel_key)
+        session = NrkSession(user_id="user-1", nrk_user_id="nrk-sub", expires_at=now.timestamp() + 3600)
+        session.cookie, session.access_token = "nrk-cookie", "nrk-token"
+        db.session.add(session)
         db.session.commit()
     _add_touchscreen(app, TOUCHSCREEN["device_id"])
 
