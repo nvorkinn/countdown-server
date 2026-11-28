@@ -279,7 +279,7 @@ def put_config(device_id: str) -> ResponseReturnValue:
         for name in type(current).model_fields
         if name in sent.model_fields_set and getattr(sent, name) != getattr(current, name)
     )
-    podcasts_turned = sent.podcasts is not None and sent.podcasts != current.podcasts
+    podcasts_turned = "podcasts" in changed
     if reason := _save_own(config, sent, changed):
         db.session.rollback()
         return jsonify(error=reason), 400
