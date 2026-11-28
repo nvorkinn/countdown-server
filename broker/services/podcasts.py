@@ -225,9 +225,7 @@ def show_of(podcast_id: str, podcast: dict[str, Any], episodes: dict[str, Any], 
         "image_url": picture,
         "pinned": pinned,
         "episodes": [
-            episode
-            for item in _items(episodes, "episodes") or []
-            if (episode := _episode(item, picture)) is not None
+            episode for item in _items(episodes, "episodes") or [] if (episode := _episode(item, picture)) is not None
         ][:MAX_EPISODES],
     }
 

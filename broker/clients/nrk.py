@@ -165,9 +165,7 @@ def sign_in(email: str, password: str) -> Session:
         msg = f"NRK refused the email and password ({login.status_code})"
         raise SignInRefusedError(msg)
     _check(login, "the sign-in")
-    _check(
-        _send(http, "GET", f"{AUTH_BASE}/connect/authorize/callback", "the callback", params=query), "the callback"
-    )
+    _check(_send(http, "GET", f"{AUTH_BASE}/connect/authorize/callback", "the callback", params=query), "the callback")
     try:
         return _token_for_sub(http)
     except SessionRefusedError as error:

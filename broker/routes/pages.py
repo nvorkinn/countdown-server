@@ -1026,7 +1026,7 @@ def _podcast_pins(config: DeviceConfig) -> list[dict[str, Any]]:
     """
     try:
         listed = podcasts.stored(current_app.extensions["redis"], config.device_id)["shows"]
-    except (panels.NotPairedError, RedisError):
+    except panels.NotPairedError, RedisError:
         listed = []
     known = {show["id"]: show for show in listed}
     return [
