@@ -213,10 +213,6 @@ def test_the_whole_setup_runs_in_step_from_pairing_to_done(app, client, anonymou
     assert f"<strong>{DEVICE_NAME}</strong>" in pick
     assert '<a class="button" href="https://open.spotify.com/">Open Spotify</a>' in pick
     assert "data-reload-after-s" not in pick
-    # With the touchscreen's own drawing of picking it there (the-max-mix's PickInSpotify), under its name.
-    assert '<div class="spotify-pick" aria-hidden="true">' in pick
-    assert f"<span>{DEVICE_NAME}</span>" in pick
-    assert DRAWINGS_STYLESHEET in pick
 
     # Then where it is, which the owner may leave for later.
     located = _report(client, TOUCHSCREEN["setup_soloist_report"])
@@ -232,12 +228,30 @@ def test_the_whole_setup_runs_in_step_from_pairing_to_done(app, client, anonymou
     bluetooth = _phone(client, device_id).get_data(as_text=True)
     assert 'data-step="presence"' in bluetooth
     assert "Bluetooth" in bluetooth
-    assert '<div class="wifi-share phone-bluetooth" aria-hidden="true">' in bluetooth
-    assert DRAWINGS_STYLESHEET in bluetooth
 
     done = _report(client, TOUCHSCREEN["setup_finish"])
     assert done == SetupStatus.model_validate(TOUCHSCREEN["setup_done"])
     assert _phone(client, device_id).headers["Location"] == "/pair/done"
+
+
+def test_the_spotify_and_bluetooth_steps_show_the_touchscreens_drawings(app, client, anonymous_client):
+    device_id = _following(app, client)
+    _key_saved(client, anonymous_client, device_id)
+
+    # Picking it in Spotify (the-max-mix's PickInSpotify), under the name the touchscreen reported.
+    assert _report(client, {"soloist_device": DEVICE_NAME}).step == "soloist_sign_in"
+    pick = _phone(client, device_id).get_data(as_text=True)
+    assert '<div class="spotify-pick" aria-hidden="true">' in pick
+    assert f"<span>{DEVICE_NAME}</span>" in pick
+    assert DRAWINGS_STYLESHEET in pick
+
+    # Opening Bluetooth on the phone (OpenBluetooth).
+    _report(client, {"soloist_signed_in": True})
+    client.post(f"/device/{device_id}/setup/location/skip")
+    assert _status(client).step == "presence"
+    bluetooth = _phone(client, device_id).get_data(as_text=True)
+    assert '<div class="wifi-share phone-bluetooth" aria-hidden="true">' in bluetooth
+    assert DRAWINGS_STYLESHEET in bluetooth
 
 
 def test_every_step_shows_until_the_touchscreen_says_it_has_finished(app, client, anonymous_client):
