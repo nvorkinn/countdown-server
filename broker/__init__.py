@@ -1,4 +1,4 @@
-"""The auth broker: a Flask app that pairs screens with their owners, keeps their settings and serves their frames."""
+"""countdown-server: a Flask app that pairs screens with their owners, keeps their settings and serves their frames."""
 
 import os
 
@@ -18,6 +18,7 @@ from .routes import (
     location,
     pages,
     place_search,
+    podcast_search,
     register,
     setup_location,
     soloist_page,
@@ -91,6 +92,7 @@ def create_app() -> Flask:
     app.register_blueprint(spotify_sign_in_page.bp)
     app.register_blueprint(stop_search.bp)
     app.register_blueprint(place_search.bp)
+    app.register_blueprint(podcast_search.bp)
     app.register_blueprint(location.bp)
     app.register_blueprint(setup_location.bp)
     app.register_blueprint(frames.bp)
