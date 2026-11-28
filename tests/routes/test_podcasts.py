@@ -235,7 +235,8 @@ def test_the_nrk_page_asks_for_radio_nrk_nos_session_cookie(app, client):
 
 
 @pytest.mark.parametrize(
-    "pasted", [" nrk.login=1; nrk.auth.v2=s-0 ", "Cookie: nrk.login=1;nrk.auth.v2=s-0;", "nrk.login = 1 ; nrk.auth.v2 = s-0"]
+    "pasted",
+    [" nrk.login=1; nrk.auth.v2=s-0 ", "Cookie: nrk.login=1;nrk.auth.v2=s-0;", "nrk.login = 1 ; nrk.auth.v2 = s-0"],
 )
 def test_a_pasted_cookie_nrk_takes_is_kept_as_nrks_session(app, client, monkeypatch, pasted):
     device_id = _paired(app, client)

@@ -46,7 +46,7 @@ def owners() -> set[str]:
 
 
 def link(user_id: str, cookie: str) -> None:
-    """Keep the user's radio.nrk.no session (its cookies, as a `Cookie` header), for all their screens, once NRK takes it.
+    """Keep the user's radio.nrk.no session (its `Cookie` header), for all their screens, once NRK takes it.
 
     Raises clients.nrk.SessionRefusedError for cookies NRK doesn't take, and NrkError when NRK can't be asked.
     """

@@ -553,8 +553,8 @@ class ParcelKey(Model):
 class NrkSession(Model):
     """The NRK account linked to a user's account: NRK's session, as radio.nrk.no's web login leaves it.
 
-    NRK has no sign-in for other apps, so the Account page signs in as radio.nrk.no does (clients/nrk.py) and keeps
-    only what that leaves: radio.nrk.no's cookies (a `Cookie` header), which renew the access token, and the token itself, both
+    NRK has no sign-in for other apps, so the Account page takes radio.nrk.no's own session (clients/nrk.py) and
+    keeps only that: its cookies (a `Cookie` header), which renew the access token, and the token itself, both
     encrypted at rest, with the token's expiry and NRK's id for the person (`sub`), which its userdata addresses are
     by. The email and password are never kept. A session NRK refuses to renew is deleted (services/nrk_session.py).
     """
