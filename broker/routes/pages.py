@@ -119,7 +119,7 @@ def _subscriptions() -> dict[str, set[str]]:
     # The users with a Parcel API key: a screen showing parcels is polled only if its owner has one.
     parcel_owners = set(db.session.scalars(db.select(ParcelKey.user_id)))
     nrk_owners = nrk_session.owners()
-    types = dict(db.session.execute(db.select(Device.device_id, Device.type)).tuples())
+    types = {row.device_id: row.type for row in db.session.execute(db.select(Device.device_id, Device.type))}
     owners: dict[str, str | None] = {
         row.device_id: row.owner for row in db.session.execute(db.select(Device.device_id, Device.owner))
     }

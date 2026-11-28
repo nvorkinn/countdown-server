@@ -12,7 +12,7 @@ The cookie and the token are encrypted at rest and never logged, nor is the pers
 
 import logging
 import time
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 
 from cryptography.fernet import InvalidToken
 
@@ -25,8 +25,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
-
-T = TypeVar("T")
 
 # A token with less than this left is renewed before it's used.
 RENEW_MARGIN_S = 5 * 60
@@ -95,7 +93,7 @@ def access(user_id: str, *, renew: bool = False) -> tuple[str, str]:
     return session.access_token, session.user_id
 
 
-def call(user_id: str, ask: Callable[[str, str], T]) -> T:
+def call[T](user_id: str, ask: Callable[[str, str], T]) -> T:
     """Return what `ask(token, NRK id)` answers for the user, with the token renewed and asked again once if refused.
 
     Raises NotLinkedError as access() does, and clients.nrk's errors as `ask` raises them.

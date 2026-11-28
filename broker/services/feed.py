@@ -1,5 +1,4 @@
-"""A touchscreen's live feed (getFeed): its weather, arrivals, notices and podcasts as server-sent events, each when it
-changes.
+"""A touchscreen's live feed (getFeed): its weather, arrivals, notices and podcasts as server-sent events, live.
 
 The panels come from the store alone (services/panels.py, and services/podcasts.py's stored list), which the providers
 rewrite every half minute or so (the NRK provider every quarter of an hour), so the feed reads them every POLL_S and

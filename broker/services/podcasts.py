@@ -15,7 +15,7 @@ import json
 import logging
 import re
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from countdown_api import keys as store_keys
 from countdown_api.models import (
@@ -153,6 +153,11 @@ def _known_progress(value: dict[str, Any]) -> bool:
     return bool(PROGRESS_FIELDS & set(value))
 
 
+def _dict(value: object) -> dict[str, Any]:
+    """Return `value` if it's an object of NRK's, else an empty one."""
+    return value if isinstance(value, dict) else {}
+
+
 def _shape(value: object) -> str:
     """Return a value's shape for a log: its type, and a dict's field names; never a value."""
     if isinstance(value, dict):
@@ -210,13 +215,13 @@ def favourite_podcasts(answer: object) -> list[str]:
 
 def show_of(podcast_id: str, podcast: dict[str, Any], episodes: dict[str, Any], *, pinned: bool) -> dict[str, Any]:
     """Return a PodcastShow, without progress yet, from the catalogue's show and its newest episodes."""
-    series = podcast.get("series") if isinstance(podcast.get("series"), dict) else {}
-    titles = series.get("titles") if isinstance(series.get("titles"), dict) else {}
-    title = titles.get("title") if isinstance(titles.get("title"), str) else podcast_id
+    series = _dict(podcast.get("series"))
+    titles = _dict(series.get("titles"))
+    title = titles.get("title")
     picture = image_url(series.get("squareImage")) or image_url(series.get("image"))
     return {
         "id": podcast_id,
-        "title": title,
+        "title": title if isinstance(title, str) else podcast_id,
         "image_url": picture,
         "pinned": pinned,
         "episodes": [
@@ -232,7 +237,7 @@ def _episode(item: object, show_picture: str | None) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
     episode_id, date = item.get("episodeId"), item.get("date")
-    titles = item.get("titles") if isinstance(item.get("titles"), dict) else {}
+    titles = _dict(item.get("titles"))
     seconds = duration_s(item.get("durationInSeconds"))
     if seconds is None:
         seconds = duration_s(item.get("duration"))
@@ -242,7 +247,7 @@ def _episode(item: object, show_picture: str | None) -> dict[str, Any] | None:
     picture = image_url(item.get("squareImage")) or image_url(item.get("image"))
     return {
         "id": episode_id,
-        "title": titles.get("title") if isinstance(titles.get("title"), str) else "",
+        "title": title if isinstance(title := titles.get("title"), str) else "",
         "published_at": published,
         "duration_s": seconds or 0,
         "image_url": picture if picture != show_picture else None,
@@ -321,8 +326,8 @@ def with_progress(show: dict[str, Any], progress: dict[str, PodcastProgress]) ->
 
 def search_results(answer: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the podcasts NRK's search found, best first, each its id, title and picture."""
-    results = answer.get("results") if isinstance(answer.get("results"), dict) else {}
-    series = results.get("series") if isinstance(results.get("series"), dict) else {}
+    results = _dict(answer.get("results"))
+    series = _dict(results.get("series"))
     found = []
     for item in series.get("results") or []:
         if not isinstance(item, dict) or item.get("type") != "podcast":
@@ -343,8 +348,8 @@ def playback(manifest: dict[str, Any], progress: object) -> PodcastPlayback | No
     """
     if manifest.get("playability") != "playable":
         return None
-    playable = manifest.get("playable") if isinstance(manifest.get("playable"), dict) else {}
-    formats = {"MP3": "mp3", "HLS": "hls"}
+    playable = _dict(manifest.get("playable"))
+    formats: dict[str, Literal["mp3", "hls"]] = {"MP3": "mp3", "HLS": "hls"}
     asset = next(
         (
             asset
@@ -358,8 +363,7 @@ def playback(manifest: dict[str, Any], progress: object) -> PodcastPlayback | No
     )
     if asset is None:
         return None
-    interval = progress.get("reportInterval") if isinstance(progress, dict) else None
-    interval = interval if isinstance(interval, dict) else {}
+    interval = _dict(_dict(progress).get("reportInterval"))
     first_after = duration_s(interval.get("notBefore"))
     every = duration_s(interval.get("interval"))
     return PodcastPlayback(
@@ -369,6 +373,6 @@ def playback(manifest: dict[str, Any], progress: object) -> PodcastPlayback | No
         progress=progress_of(progress) if progress is not None else None,
         report=PodcastPlaybackReport(
             first_after_s=REPORT_FIRST_AFTER_S if first_after is None else first_after,
-            every_s=every if every else REPORT_EVERY_S,
+            every_s=every or REPORT_EVERY_S,
         ),
     )
