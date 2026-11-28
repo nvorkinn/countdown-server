@@ -1,10 +1,11 @@
 """NRK (radio.nrk.no): an owner's NRK session, and the psapi calls a touchscreen's Podcasts tab makes with it.
 
 NRK has no sign-in for other apps, and its own (innlogging.nrk.no) asks a Cloudflare Turnstile check that only its own
-page can pass, so the server never signs in with an email and password. What it takes is radio.nrk.no's own session,
-the `nrk.login` cookie a browser signed in to radio.nrk.no has: renew() swaps it for an access token
-(auth/session/tokenforsub), as radio.nrk.no's pages do, and keeps the cookie as NRK last set it. What's kept is a
-Session: the cookie, the token, its expiry and NRK's id for the person (`sub`).
+page can pass, so the server never signs in with an email and password. What it takes is radio.nrk.no's own session:
+the cookies a browser signed in to radio.nrk.no sends it (`nrk.login` is only a flag; the session is in the
+`nrk.auth.*` ones), as the `Cookie` header that browser sends. renew() swaps them for an access token
+(auth/session/tokenforsub), as radio.nrk.no's pages do, and keeps them as NRK last set them. What's kept is a
+Session: the cookies, the token, its expiry and NRK's id for the person (`sub`).
 
 The psapi (psapi.nrk.no) calls: the catalogue's shows, episodes, playback manifests and search need no login; the
 owner's favourites and listening progress (radio/userdata/<sub>/...) take the token as a bearer.
@@ -16,7 +17,6 @@ status.
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
-from http.cookiejar import Cookie
 from typing import Any
 from urllib.parse import quote
 
@@ -24,7 +24,6 @@ import requests
 
 LOGIN_BASE = "https://radio.nrk.no"
 PSAPI_BASE = "https://psapi.nrk.no"
-SESSION_COOKIE = "nrk.login"
 # radio.nrk.no's session is a browser's: it's asked as one.
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 # The psapi version radio.nrk.no asks for.
@@ -46,7 +45,7 @@ class NotFoundError(NrkError):
 
 @dataclass(frozen=True)
 class Session:
-    """An NRK session: radio.nrk.no's session cookie, an access token, when it expires and the person's sub."""
+    """An NRK session: radio.nrk.no's cookies (a `Cookie` header), an access token, when it expires and the sub."""
 
     cookie: str
     access_token: str
@@ -91,22 +90,47 @@ def _json(response: requests.Response, step: str) -> Any:  # noqa: ANN401 -- NRK
         raise NrkError(msg) from None
 
 
+def parse_cookies(header: str) -> dict[str, str]:
+    """Return the cookies in a `Cookie` header (`a=1; b=2`, with or without the `Cookie:` name), by name."""
+    header = header.strip()
+    name, sep, rest = header.partition(":")
+    if sep and name.strip().lower() == "cookie":
+        header = rest
+    cookies: dict[str, str] = {}
+    for part in header.split(";"):
+        name, sep, value = part.partition("=")
+        if sep and name.strip() and value.strip():
+            cookies[name.strip()] = value.strip()
+    return cookies
+
+
+def cookie_header(cookies: dict[str, str]) -> str:
+    """Return `cookies` as a `Cookie` header's value."""
+    return "; ".join(f"{name}={value}" for name, value in cookies.items())
+
+
 def renew(cookie: str) -> Session:
-    """Swap radio.nrk.no's session cookie for a new access token, as radio.nrk.no does before its token expires.
+    """Swap radio.nrk.no's cookies (a `Cookie` header) for a new access token, as radio.nrk.no does before it expires.
 
-    The Session has the cookie as NRK last set it. Raises SessionRefusedError when NRK refuses the session (signed
-    out), and NrkError when it can't be asked or answers something unexpected.
+    The Session has the cookies as NRK last set them. Raises SessionRefusedError when NRK refuses the session (signed
+    out, or no cookies), and NrkError when it can't be asked or answers something unexpected.
     """
+    cookies = parse_cookies(cookie)
+    if not cookies:
+        msg = "No NRK cookies"
+        raise SessionRefusedError(msg)
     http = _http()
-    http.cookies.set(SESSION_COOKIE, cookie, domain="radio.nrk.no", path="/")
-    return _token_for_sub(http)
 
+    def ask(method: str, url: str, step: str) -> requests.Response:
+        # The cookies sent by hand, each once, and what NRK sets kept over what was pasted.
+        response = _check(_send(http, method, url, step, headers={"Cookie": cookie_header(cookies)}), step)
+        cookies.update({c.name: c.value for c in response.cookies if c.value})
+        http.cookies.clear()
+        return response
 
-def _token_for_sub(http: requests.Session) -> Session:
-    """Ask radio.nrk.no's session for an access token for the person signed in (`_`), as its pages do."""
-    _check(_send(http, "POST", f"{LOGIN_BASE}/auth/csrf_init", "the session"), "the session")
-    _check(_send(http, "GET", f"{LOGIN_BASE}/auth/contextinfo", "the session"), "the session")
-    response = _check(_send(http, "POST", f"{LOGIN_BASE}/auth/session/tokenforsub/_", "the token"), "the token")
+    ask("POST", f"{LOGIN_BASE}/auth/csrf_init", "the session")
+    ask("GET", f"{LOGIN_BASE}/auth/contextinfo", "the session")
+    response = ask("POST", f"{LOGIN_BASE}/auth/session/tokenforsub/_", "the token")
     answer = _json(response, "the token")
     session = answer.get("session") if isinstance(answer, dict) else None
     if not isinstance(session, dict) or answer.get("state") not in {None, "LoggedIn"}:
@@ -121,13 +145,10 @@ def _token_for_sub(http: requests.Session) -> Session:
         expiry = None
         if isinstance(expires_in, int | float) and not isinstance(expires_in, bool):
             expiry = time.time() + expires_in
-    # The one this answer set, else the one the session had (the jar can hold it for radio.nrk.no and .radio.nrk.no).
-    jar = [c.value for c in http.cookies if isinstance(c, Cookie) and c.name == SESSION_COOKIE and c.value]
-    cookie = response.cookies.get(SESSION_COOKIE) or (jar[-1] if jar else None)
-    if not (isinstance(token, str) and token and isinstance(user_id, str) and user_id and expiry and cookie):
+    if not (isinstance(token, str) and token and isinstance(user_id, str) and user_id and expiry):
         msg = "NRK's token answer is missing a part"
         raise NrkError(msg)
-    return Session(cookie=cookie, access_token=token, expires_at=float(expiry), user_id=user_id)
+    return Session(cookie=cookie_header(cookies), access_token=token, expires_at=float(expiry), user_id=user_id)
 
 
 # The psapi.

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{# The NRK link on a page of its own (the contract's connectNrkPage): radio.nrk.no's session cookie, from a browser
+{# The NRK link on a page of its own (the contract's connectNrkPage): radio.nrk.no's session cookies, from a browser
    signed in there, which the server keeps and renews. The Account page has the rest. #}
 
 {% block title %}Connect NRK · Countdown{% endblock %}
@@ -37,23 +37,24 @@
 {% if just_linked and nrk_linked %}
 <p class="nrk-note" role="status"><strong>Connected.</strong> Your podcasts show in a minute.</p>
 {% elif error == 'refused' %}
-<p class="nrk-note problem" role="alert"><strong>NRK didn't take that cookie.</strong> Copy it again from a signed-in radio.nrk.no.</p>
+<p class="nrk-note problem" role="alert"><strong>NRK didn't take those cookies.</strong> Copy them again from a signed-in radio.nrk.no.</p>
 {% elif error == 'unreachable' %}
 <p class="nrk-note problem" role="alert"><strong>NRK couldn't be reached.</strong> Try again in a minute.</p>
 {% elif error == 'empty' %}
 <p class="nrk-note problem" role="alert"><strong>Nothing pasted.</strong></p>
 {% elif nrk_linked %}
-<p class="nrk-note" role="status"><strong>Already connected.</strong> Paste another cookie to use another NRK account.</p>
+<p class="nrk-note" role="status"><strong>Already connected.</strong> Paste another account's cookies to use another NRK account.</p>
 {% endif %}
 
 {% if not (just_linked and nrk_linked) %}
 <form class="nrk-form" method="POST" action="{{ url_for('account.connect_nrk') }}">
     <ol class="nrk-steps">
         <li>Sign in at <a href="https://radio.nrk.no" target="_blank" rel="noopener">radio.nrk.no</a>.</li>
-        <li>In the browser's developer tools, under Application (Storage in Firefox) › Cookies › https://radio.nrk.no, copy the value of <code>nrk.login</code>.</li>
+        <li>Open the browser's developer tools on the Network tab and reload the page.</li>
+        <li>Pick the first request (radio.nrk.no), and under Request Headers copy the whole value of <code>Cookie</code>.</li>
     </ol>
     <div class="form-group">
-        <label for="nrk_cookie">nrk.login</label>
+        <label for="nrk_cookie">Cookie</label>
         <input type="password" id="nrk_cookie" name="nrk_cookie" autocomplete="off" autocapitalize="off" spellcheck="false" required>
     </div>
     <button type="submit" class="btn-save">Connect</button>

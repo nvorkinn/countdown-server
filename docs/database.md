@@ -109,7 +109,7 @@ erDiagram
     nrk_sessions {
         string user_id PK "the owner"
         string nrk_user_id "NRK's sub"
-        string cookie_encrypted "nrk.login"
+        string cookie_encrypted "radio.nrk.no Cookie header"
         string access_token_encrypted
         float expires_at
     }
@@ -156,7 +156,7 @@ erDiagram
 | `glowmarkt_credentials` | linked Glowmarkt account | The password is encrypted. |
 | `github_tokens` | developer panel token | Encrypted. |
 | `parcel_keys` | parcel notices Parcel API key | Encrypted. |
-| `nrk_sessions` | linked NRK account | radio.nrk.no's session (`services/nrk_session.py`): its `nrk.login` cookie, pasted on `/account/nrk`, and an access token, both encrypted, the token's expiry and NRK's id for the person. The token is renewed with the cookie before it expires, by the NRK provider and the touchscreen's podcast routes; a session NRK refuses to renew is deleted. |
+| `nrk_sessions` | linked NRK account | radio.nrk.no's session (`services/nrk_session.py`): its cookies (the `Cookie` header a signed-in browser sends), pasted on `/account/nrk`, and an access token, both encrypted, the token's expiry and NRK's id for the person. The token is renewed with the cookies before it expires, by the NRK provider and the touchscreen's podcast routes; a session NRK refuses to renew is deleted. |
 | `soloist_keys` | touchscreen and person | A person's own Spotify Soloist API key, encrypted, sent only to the touchscreen it was saved for. `person` is the touchscreen's name for them. |
 | `soloist_codes` | live code | A touchscreen's code for one of its people to save their key with: 10 minutes, one use. Lapsed codes are swept whenever a new one is issued. |
 | `touchscreen_setups` | touchscreen that reports on its setup | What a touchscreen's setup needs kept, so that it and its owner's phone show the same step (`services/touchscreen_setup.py`): the PKCE challenge of its first Spotify sign-in (never the verifier), what the touchscreen reports (its Soloist's name and sign-in, its phone paired, finished) and what the phone's pages did (back from Spotify, location saved or skipped). Made by its first report, before it is paired; reset when it changes hands. |

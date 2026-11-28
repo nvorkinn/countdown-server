@@ -234,7 +234,10 @@ def test_the_nrk_page_asks_for_radio_nrk_nos_session_cookie(app, client):
     assert 'class="sidebar"' not in page
 
 
-@pytest.mark.parametrize("pasted", [" cookie-0 ", "nrk.login=cookie-0;", "nrk.login = cookie-0"])
+@pytest.mark.parametrize(
+    "pasted",
+    [" nrk.login=1; nrk.auth.v2=s-0 ", "Cookie: nrk.login=1;nrk.auth.v2=s-0;", "nrk.login = 1 ; nrk.auth.v2 = s-0"],
+)
 def test_a_pasted_cookie_nrk_takes_is_kept_as_nrks_session(app, client, monkeypatch, pasted):
     device_id = _paired(app, client)
     renewed = []
@@ -249,7 +252,7 @@ def test_a_pasted_cookie_nrk_takes_is_kept_as_nrks_session(app, client, monkeypa
     response = client.post("/account/nrk", data={"nrk_cookie": pasted})
 
     assert response.headers["Location"] == "/account/nrk?linked=1"
-    assert renewed == ["cookie-0"]
+    assert renewed == ["nrk.login=1; nrk.auth.v2=s-0"]
     with app.app_context():
         row = db.session.get_one(NrkSession, _owner(app, device_id))
         assert (row.cookie, row.access_token, row.nrk_user_id) == ("cookie-1", "token-1", "nrk-sub-1")
@@ -275,7 +278,7 @@ def test_a_cookie_that_fails_says_why_and_keeps_nothing(app, client, monkeypatch
 
     monkeypatch.setattr(nrk, "renew", renew)
 
-    response = client.post("/account/nrk", data={"nrk_cookie": "secret-cookie"})
+    response = client.post("/account/nrk", data={"nrk_cookie": "nrk.auth.v2=secret-cookie"})
 
     assert response.headers["Location"] == f"/account/nrk?error={says}"
     with app.app_context():
@@ -283,7 +286,7 @@ def test_a_cookie_that_fails_says_why_and_keeps_nothing(app, client, monkeypatch
     assert "secret-cookie" not in caplog.text
 
 
-@pytest.mark.parametrize("pasted", ["", "   ", "nrk.login="])
+@pytest.mark.parametrize("pasted", ["", "   ", "nrk.login=", "just-a-value"])
 def test_nothing_pasted_asks_again(app, client, pasted):
     _paired(app, client)
 
