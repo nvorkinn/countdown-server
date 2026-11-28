@@ -1,53 +1,39 @@
 """NRK (radio.nrk.no): an owner's NRK session, and the psapi calls a touchscreen's Podcasts tab makes with it.
 
-NRK has no sign-in for other apps, so sign_in() signs in exactly as radio.nrk.no's web login does: radio.nrk.no's
-login sends the browser to innlogging.nrk.no's OpenID Connect authorize, which asks how to hash the password
-(getHashingInstructions, scrypt), takes the email and password (logginn), and hands back to radio.nrk.no, whose own
-session (the `nrk.login` cookie) then gives out access tokens (auth/session/tokenforsub). What's kept is a Session:
-the cookie, the token, its expiry and NRK's id for the person (`sub`); renew() swaps the cookie for a new token.
-nrk-psapi (MIT) does the same, asynchronously: this is the same flow in requests, with no more of it than is needed.
+NRK has no sign-in for other apps, and its own (innlogging.nrk.no) asks a Cloudflare Turnstile check that only its own
+page can pass, so the server never signs in with an email and password. What it takes is radio.nrk.no's own session,
+the `nrk.login` cookie a browser signed in to radio.nrk.no has: renew() swaps it for an access token
+(auth/session/tokenforsub), as radio.nrk.no's pages do, and keeps the cookie as NRK last set it. What's kept is a
+Session: the cookie, the token, its expiry and NRK's id for the person (`sub`).
 
 The psapi (psapi.nrk.no) calls: the catalogue's shows, episodes, playback manifests and search need no login; the
 owner's favourites and listening progress (radio/userdata/<sub>/...) take the token as a bearer.
 
-Nothing here logs, and no error's message holds the email, password, cookie, token or anything NRK said: only which
-step failed and its status.
+Nothing here logs, and no error's message holds the cookie, token or anything NRK said: only which step failed and its
+status.
 """
 
-import hashlib
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.cookiejar import Cookie
 from typing import Any
-from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
+from urllib.parse import quote
 
 import requests
 
 LOGIN_BASE = "https://radio.nrk.no"
-AUTH_BASE = "https://innlogging.nrk.no"
 PSAPI_BASE = "https://psapi.nrk.no"
-# Where radio.nrk.no's login returns to, and its web client's id at innlogging.nrk.no.
-RETURN_URL = "https://radio.nrk.no/mittinnhold"
-CLIENT_ID = "radio.nrk.no.web"
 SESSION_COOKIE = "nrk.login"
-# NRK's login is a browser's: it's asked as one.
+# radio.nrk.no's session is a browser's: it's asked as one.
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 # The psapi version radio.nrk.no asks for.
 PSAPI_ACCEPT = "application/json;api-version=3.5"
 TIMEOUT = 15
-# scrypt's memory, at most: NRK's recipe (cscrypt:17:8:1:32) needs 128 MiB, which hashlib's default refuses.
-SCRYPT_MAX_MEMORY = 512 * 1024 * 1024
-# A recipe's parts: cscrypt, log2 N, r, p and the hash's length.
-RECIPE_PARTS = 5
 
 
 class NrkError(Exception):
     """NRK couldn't be asked, or answered something unexpected. The message never holds anything personal."""
-
-
-class SignInRefusedError(NrkError):
-    """NRK refused the email and password."""
 
 
 class SessionRefusedError(NrkError):
@@ -60,7 +46,7 @@ class NotFoundError(NrkError):
 
 @dataclass(frozen=True)
 class Session:
-    """What a sign-in leaves: radio.nrk.no's session cookie, an access token, when it expires and the person's sub."""
+    """An NRK session: radio.nrk.no's session cookie, an access token, when it expires and the person's sub."""
 
     cookie: str
     access_token: str
@@ -103,74 +89,6 @@ def _json(response: requests.Response, step: str) -> Any:  # noqa: ANN401 -- NRK
     except ValueError:
         msg = f"NRK's answer to {step} wasn't JSON"
         raise NrkError(msg) from None
-
-
-def hash_password(password: str, recipe: dict[str, Any]) -> str:
-    """Return the password hashed as NRK's recipe says (its `algorithm`, cscrypt:<log2 N>:<r>:<p>:<length>, and salt).
-
-    As innlogging.nrk.no's page hashes it: scrypt of the password with the salt as it's written, in hex.
-    """
-    algorithm, salt = recipe.get("algorithm"), recipe.get("salt")
-    parts = algorithm.split(":") if isinstance(algorithm, str) else []
-    well_formed = len(parts) == RECIPE_PARTS and parts[0] == "cscrypt" and all(p.isdigit() for p in parts[1:])
-    if not well_formed or not isinstance(salt, str):
-        msg = "NRK asked for a password hash it doesn't usually"
-        raise NrkError(msg)
-    log_n, r, p, length = (int(part) for part in parts[1:])
-    return hashlib.scrypt(
-        password.encode(), salt=salt.encode(), n=1 << log_n, r=r, p=p, dklen=length, maxmem=SCRYPT_MAX_MEMORY
-    ).hex()
-
-
-def sign_in(email: str, password: str) -> Session:
-    """Sign in to NRK as radio.nrk.no does, and return the session it leaves. The password isn't kept.
-
-    Raises SignInRefusedError when NRK refuses the email and password, and NrkError when it can't be asked or answers
-    something unexpected.
-    """
-    http = _http()
-    # radio.nrk.no's login, which redirects to innlogging.nrk.no's authorize and from there to its login page. The
-    # authorize request's query (the last redirect's: the client, redirect URI, state and PKCE challenge) is what its
-    # callback takes once the password is in.
-    start = _check(
-        _send(http, "GET", f"{LOGIN_BASE}/auth/web/login", "the login", params={"returnUrl": RETURN_URL}), "the login"
-    )
-    authorize = start.history[-1].url if start.history else start.url
-    query = parse_qsl(urlsplit(authorize).query, keep_blank_values=True)
-    if not query:
-        msg = "NRK's login didn't redirect to its sign-in"
-        raise NrkError(msg)
-    instructions = _json(
-        _check(
-            _send(http, "POST", f"{AUTH_BASE}/getHashingInstructions", "the hashing", json={"email": email}),
-            "the hashing",
-        ),
-        "the hashing",
-    )
-    recipe = instructions.get("current") if isinstance(instructions, dict) else None
-    if not isinstance(recipe, dict):
-        msg = "NRK's hashing instructions had no recipe"
-        raise NrkError(msg)
-    body = {
-        "username": email,
-        "password": password,
-        "hashedPassword": {"current": {"recipe": recipe, "hash": hash_password(password, recipe)}, "next": None},
-        "clientId": CLIENT_ID,
-        "addUser": False,
-    }
-    # NRK's parameter is the exit URL already encoded, which the query's own encoding then encodes again.
-    exit_url = {"encodedExitUrl": quote_plus(RETURN_URL)}
-    login = _send(http, "POST", f"{AUTH_BASE}/logginn", "the sign-in", params=exit_url, json=body)
-    if login.status_code in {HTTPStatus.BAD_REQUEST, HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN}:
-        msg = f"NRK refused the email and password ({login.status_code})"
-        raise SignInRefusedError(msg)
-    _check(login, "the sign-in")
-    _check(_send(http, "GET", f"{AUTH_BASE}/connect/authorize/callback", "the callback", params=query), "the callback")
-    try:
-        return _token_for_sub(http)
-    except SessionRefusedError as error:
-        msg = "NRK signed in but gave no session"
-        raise NrkError(msg) from error
 
 
 def renew(cookie: str) -> Session:

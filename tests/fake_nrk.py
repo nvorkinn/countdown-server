@@ -171,7 +171,7 @@ class FakeNrk:
         }
 
     def install(self, monkeypatch) -> FakeNrk:
-        """Put this in place of broker.clients.nrk's NRK calls (sign-in and renewal stay unfaked)."""
+        """Put this in place of broker.clients.nrk's NRK calls (renewal stays unfaked)."""
         for name in (
             "favourites",
             "podcast",
