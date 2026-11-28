@@ -560,6 +560,39 @@
             border-radius: 8px;
         }
 
+        /* A touchscreen's lights: each a row of its entity ID and its name, which wrap on a narrow page. */
+        .light-card .stop-order,
+        .light-fields {
+            flex: 1;
+        }
+
+        .light-fields {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .section .form-group .light-fields input[type="text"] {
+            flex: 1 1 180px;
+            min-width: 0;
+            max-width: none;
+            background: #fff;
+        }
+
+        .lights-add {
+            margin: 10px 0 0;
+        }
+
+        .lights-list {
+            margin-top: 18px;
+        }
+
+        .btn-add:disabled {
+            opacity: 0.4;
+            cursor: default;
+        }
+
         .form-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

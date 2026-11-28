@@ -5,7 +5,7 @@ the screen's live code while it has one (services/pairing_key.py, `v1:pairing:<d
 same way. The contract (vendor/countdown-api) is the shape countdown's renderer reads them with.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from countdown_api.models import (
     AppleMusic,
@@ -22,6 +22,7 @@ from countdown_api.models import (
     TouchscreenConfig,
     TouchscreenDisplay,
     TouchscreenHolidays,
+    TouchscreenLights,
     TouchscreenLyrics,
     TouchscreenPodcasts,
     TouchscreenQuietHours,
@@ -126,6 +127,8 @@ def build(config: DeviceConfig, *, pairing_code: str | None) -> ConfigResponse:
             # The owner's switch and pins: the tab shows while it's on and their account has NRK linked, which the
             # touchscreen asks for itself (getAccount's nrk.linked).
             podcasts=TouchscreenPodcasts(enabled=config.podcasts_enabled, pinned=list(config.podcasts_pinned)),
+            # Saved only as the contract's TouchscreenLights (config_sections), or not at all: no light controls.
+            lights=TouchscreenLights.model_validate(config.lights) if config.lights is not None else None,
         )
     return EpaperConfig(
         device_id=device_id,
@@ -163,6 +166,19 @@ def build(config: DeviceConfig, *, pairing_code: str | None) -> ConfigResponse:
         apple_music=AppleMusic(enabled=config.apple_music_enabled),
         parcels=parcels,
     )
+
+
+def as_json(built: EpaperConfig | TouchscreenConfig) -> dict[str, Any]:
+    """Return a built config as the JSON a device or the settings site is answered (ConfigResponse).
+
+    A light without a name of its own has no `name`, as the contract has it (a string or left out, never null).
+    """
+    answer = built.model_dump(mode="json")
+    if answer.get("lights") is not None:
+        answer["lights"]["entities"] = [
+            {key: value for key, value in light.items() if value is not None} for light in answer["lights"]["entities"]
+        ]
+    return answer
 
 
 def for_store(device: Device) -> ConfigResponse | None:

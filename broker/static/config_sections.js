@@ -28,6 +28,9 @@
         lyrics_size: lyrics,
         lyrics_align: lyrics,
         holidays_days_ahead: () => ["holidays", { days_ahead: Number(checked("holidays_days_ahead")) }],
+        lights_home_assistant_url: lights,
+        lights_entity_id: lights,
+        lights_name: lights,
         postcode: noticeBoard,
         address: noticeBoard,
         parcels_enabled: parcels,
@@ -86,6 +89,16 @@
 
     function lyrics() {
         return ["lyrics", { size: checked("lyrics_size"), align: checked("lyrics_align") }];
+    }
+
+    // The Home Assistant address and the lights listed (touchscreen_lights.js, which says what's wrong with them), or
+    // null with neither: no light controls.
+    function lights() {
+        const rows = [...document.querySelectorAll("#lightsList .light-card")].map(card => ({
+            entityId: card.querySelector('[name="lights_entity_id"]').value,
+            name: card.querySelector('[name="lights_name"]').value,
+        }));
+        return ["lights", window.lightsSection(form.elements.lights_home_assistant_url.value, rows)];
     }
 
     function parcels() {
@@ -169,8 +182,12 @@
         const error = errorOf(section);
         try {
             const picked = SECTIONS[target.name]();
-            // Nothing to save: a place typed but not picked, or the section as it's saved.
-            if (!picked || JSON.stringify(picked[1]) === JSON.stringify(config[picked[0]])) return;
+            // Nothing to save: a place typed but not picked, or the section as it's saved (a section the config
+            // doesn't have yet is none, null).
+            if (!picked || JSON.stringify(picked[1]) === JSON.stringify(config[picked[0]] ?? null)) {
+                if (picked) error.textContent = "";
+                return;
+            }
             await saveSection(...picked);
             error.textContent = "";
             saved();
