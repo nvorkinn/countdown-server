@@ -1,7 +1,8 @@
 """Saving a device's config a section at a time (PUT /api/devices/config/{section}), and the config's version.
 
 A section is a top-level field of the contract's ConfigResponse that isn't read-only or the server's own (the
-contract's ConfigSection): `arrivals`, `style`, `lyrics`, `holidays`, `podcasts`, and the flat `clock_format` and `language` too.
+contract's ConfigSection): `arrivals`, `style`, `lyrics`, `holidays`, `podcasts`, `lights`, and the flat
+`clock_format` and `language` too.
 A save replaces one whole: the route puts the value into the config as it stands and validates the result with the
 device type's model, and set() then writes that section to the device's settings (DeviceConfig), as the settings
 page's form does. What the server works out itself (the notice board's country, the weather's location) is worked out
@@ -14,6 +15,7 @@ whoever saved it: the settings page, a device's whole save, or a section's.
 import hashlib
 import json
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from countdown_api.models import (
     Arrivals,
@@ -24,6 +26,7 @@ from countdown_api.models import (
     TouchscreenConfig,
     TouchscreenDisplay,
     TouchscreenHolidays,
+    TouchscreenLights,
     TouchscreenLyrics,
     TouchscreenPodcasts,
     TouchscreenStyle,
@@ -172,6 +175,48 @@ def _podcasts(config: DeviceConfig, value: TouchscreenPodcasts) -> None:
     config.podcasts_pinned = list(value.pinned or [])
 
 
+# The longest Home Assistant address kept: far longer than any real one.
+HOME_ASSISTANT_URL_MAX = 200
+
+
+def home_assistant_url(text: str) -> str | None:
+    """Return a Home Assistant address as it's kept, or None if `text` isn't one.
+
+    The contract's `uri`, and more: an http or https address with a host and no query or fragment, as the touchscreen
+    reaches Home Assistant (http://homeassistant.local:8123). One with a login in it (https://user:password@host) is
+    refused: the section holds no secret.
+    """
+    text = text.strip()
+    if len(text) > HOME_ASSISTANT_URL_MAX or any(character.isspace() for character in text):
+        return None
+    try:
+        parts = urlsplit(text)
+        port = parts.port  # raises for a port that isn't a number
+    except ValueError:
+        return None
+    if parts.scheme not in {"http", "https"} or not parts.hostname or port == 0:
+        return None
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+        return None
+    return text
+
+
+def _lights(config: DeviceConfig, value: TouchscreenLights | None) -> str | None:
+    """Save the lights the touchscreen may control, or none at all (null): no light controls."""
+    if value is None:
+        config.lights = None
+        return None
+    url = home_assistant_url(str(value.home_assistant_url))
+    if url is None:
+        return "the Home Assistant address must be an http or https one, like http://homeassistant.local:8123"
+    # As the contract spells them, a light's name left out when it has none.
+    config.lights = {
+        "home_assistant_url": url,
+        "entities": [light.model_dump(mode="json", exclude_none=True) for light in value.entities],
+    }
+    return None
+
+
 def _parcels(config: DeviceConfig, value: Parcels) -> None:
     config.parcels_enabled = value.enabled
     # Left out (a device older than them), each stays as saved; a sent null days_ahead is any day.
@@ -216,7 +261,10 @@ SETTERS: dict[str, Callable[[DeviceConfig, Any], str | None]] = {
     "lyrics": _lyrics,
     "holidays": _holidays,
     "podcasts": _podcasts,
+    "lights": _lights,
 }
+# The sections a save may send null for, which clears them: the others always have a value.
+NULLABLE = frozenset({"lights"})
 
 
 def sections(model: type[EpaperConfig | TouchscreenConfig]) -> frozenset[str]:

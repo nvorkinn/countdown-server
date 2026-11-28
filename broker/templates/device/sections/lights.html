@@ -1,0 +1,55 @@
+{# The Home Assistant lights a touchscreen may control (the config's TouchscreenLights): where its Home Assistant is, and
+   the lights, in its owner's order. Both empty is no light controls (null). It holds no secret: Home Assistant's token
+   is never entered or kept here. The list is touchscreen_lights.js's, which also makes the section's value. #}
+{% macro light_row(index, entity_id, name) %}
+<div class="stop-card light-card">
+    <div class="stop-order">
+        <span class="order-badge">{{ index }}</span>
+        <div class="light-fields">
+            <input type="text" name="lights_entity_id" value="{{ entity_id }}" placeholder="light.kitchen_ceiling" pattern="\s*(light|group|switch)\.[A-Za-z0-9_]+\s*" title="A Home Assistant entity ID starting light., group. or switch., e.g. light.kitchen_ceiling" maxlength="255" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Entity ID">
+            <input type="text" name="lights_name" value="{{ name }}" placeholder="Name (optional)" maxlength="{{ light_name_max }}" autocomplete="off" aria-label="Name">
+        </div>
+    </div>
+    <div class="stop-actions">
+        <button type="button" class="btn-action btn-move-up" title="Move Up">▲</button>
+        <button type="button" class="btn-action btn-move-down" title="Move Down">▼</button>
+        <button type="button" class="btn-action btn-delete" title="Remove">✕</button>
+    </div>
+</div>
+{% endmacro %}
+<section class="section" data-section="lights">
+    <header class="card-header">
+        <h2 class="card-title">Lights</h2>
+    </header>
+    <div class="form-group">
+        <label for="lights_home_assistant_url">Home Assistant address</label>
+        <input
+            type="text"
+            inputmode="url"
+            id="lights_home_assistant_url"
+            name="lights_home_assistant_url"
+            value="{{ lights.home_assistant_url if lights else '' }}"
+            placeholder="e.g. http://homeassistant.local:8123"
+            maxlength="{{ home_assistant_url_max }}"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-describedby="lights_hint"
+        >
+        <p id="lights_hint" class="form-hint">Where the touchscreen reaches your Home Assistant on your network. No password or token goes here.</p>
+    </div>
+    <div class="form-group lights-list">
+        <p class="field-caption">Your lights</p>
+        <div id="lightsList" class="stops-list" data-max="{{ lights_max }}">
+            {% for light in (lights.entities if lights else []) %}
+                {{ light_row(loop.index, light.entity_id, light.name or '') }}
+            {% else %}
+                <div class="empty-stops">No lights yet. Add one by its Home Assistant entity ID.</div>
+            {% endfor %}
+        </div>
+        <template id="lightRow">{{ light_row(1, '', '') }}</template>
+        <p class="lights-add"><button type="button" class="btn-add" id="lightsAdd">+ Add a light</button></p>
+        <p class="form-hint">Each light's entity ID as Home Assistant has it (a light, a group or a switch), and a name to show instead of Home Assistant's if you like. Up to {{ lights_max }}, in this order on the touchscreen. Clear the address and remove every light to turn the controls off.</p>
+    </div>
+</section>
+<script src="{{ url_for('static', filename='touchscreen_lights.js') }}"></script>

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from countdown_api import fixtures
-from countdown_api.models import ConfigVersion, PlaceSearchResult, StopSearchResult
+from countdown_api.models import ConfigVersion, PlaceSearchResult, StopSearchResult, TouchscreenConfig
 from pydantic import TypeAdapter
 
 from broker.clients import weather
@@ -21,6 +21,7 @@ from tests.conftest import name_screen
 TOUCHSCREEN = fixtures.load("touchscreen.json")
 SECRET = TOUCHSCREEN["registration"]["secret"]
 CONFIG_URL = "/api/devices/config"
+HOME_ASSISTANT = TOUCHSCREEN["config"]["lights"]["home_assistant_url"]
 OSLO = {
     "id": 3143244,
     "name": "Oslo",
@@ -142,6 +143,103 @@ def test_a_touchscreen_saves_how_soon_it_mentions_a_holiday(app, client, touchsc
     assert refused.status_code == 400
 
 
+def test_a_touchscreen_saves_the_lights_it_may_control(app, client, touchscreen):
+    lights = TOUCHSCREEN["save"]["lights"]
+    # None until they're chosen, as a config from before lights reads.
+    assert client.get(CONFIG_URL, headers=_auth()).get_json()["lights"] is None
+    etag = _version(client, headers=_auth())
+
+    response = _save(client, "lights", lights, etag, headers=_auth())
+
+    # As sent, in their order: a light without a name of its own has no `name`.
+    assert (response.status_code, response.get_json()["lights"]) == (200, lights)
+    assert client.get(CONFIG_URL, headers=_auth()).get_json()["lights"] == lights
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, touchscreen).lights == lights
+    # The address alone is still a section: no light yet, but where Home Assistant is.
+    alone = {"home_assistant_url": "https://home.example:8123", "entities": []}
+    response = _save(client, "lights", alone, response.headers["ETag"], headers=_auth())
+    assert (response.status_code, response.get_json()["lights"]) == (200, alone)
+
+
+def test_null_lights_turns_a_touchscreens_light_controls_off(app, client, touchscreen):
+    saved = _save(client, "lights", TOUCHSCREEN["save"]["lights"], _version(client, headers=_auth()), headers=_auth())
+
+    # A JSON null, which the test client only sends spelled out.
+    null = {"data": b"null", "content_type": "application/json"}
+    response = client.put(f"{CONFIG_URL}/lights", headers={**_auth(), "If-Match": saved.headers["ETag"]}, **null)
+
+    assert (response.status_code, response.get_json()["lights"]) == (200, None)
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, touchscreen).lights is None
+    # Only lights: another section's null, or a body that isn't JSON, is refused as before.
+    etag = response.headers["ETag"]
+    assert client.put(f"{CONFIG_URL}/lyrics", headers={**_auth(), "If-Match": etag}, **null).status_code == 400
+    refused = client.put(f"{CONFIG_URL}/lights", headers={**_auth(), "If-Match": etag}, **{**null, "data": b"nul"})
+    assert refused.status_code == 400
+
+
+def test_the_settings_site_saves_a_touchscreens_lights(client, touchscreen):
+    query = {"device_id": touchscreen}
+    lights = TOUCHSCREEN["save"]["lights"]
+
+    response = _save(client, "lights", lights, _version(client, query_string=query), query_string=query)
+
+    assert (response.status_code, response.get_json()["lights"]) == (200, lights)
+
+
+def test_a_config_from_before_lights_reads_as_it_did(app, client, touchscreen):
+    with app.app_context():
+        # As migration 0048 leaves every device there was: no lights.
+        assert db.session.get_one(DeviceConfig, touchscreen).lights is None
+
+    body = client.get(CONFIG_URL, headers=_auth()).get_json()
+
+    # Null, which the contract reads as left out: no light controls. The rest is the config as it was.
+    assert body["lights"] is None
+    older = {key: value for key, value in body.items() if key != "lights"}
+    assert TouchscreenConfig.model_validate(older) == TouchscreenConfig.model_validate(body)
+    assert TouchscreenConfig.model_validate(older).lights is None
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "homeassistant.local:8123",
+        "ftp://homeassistant.local",
+        "http://",
+        "http://homeassistant.local:port",
+        "http://home assistant.local",
+        "https://owner:secret@homeassistant.local:8123",
+        "http://homeassistant.local:8123/?token=secret",
+        "http://homeassistant.local:8123/#lights",
+        f"http://homeassistant.local/{'a' * 200}",
+    ],
+)
+def test_lights_at_an_address_that_isnt_a_home_assistants_are_refused(app, client, touchscreen, address):
+    etag = _version(client, headers=_auth())
+
+    response = _save(client, "lights", {"home_assistant_url": address, "entities": []}, etag, headers=_auth())
+
+    assert response.status_code == 400
+    assert "Home Assistant address" in response.get_json()["error"]
+    # Never quoted back: an address may have been typed with a login in it.
+    assert "secret" not in response.get_json()["error"]
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, touchscreen).lights is None
+
+
+def test_an_epaper_screen_has_no_lights_section(paired_client):
+    client, device_id, _ = paired_client
+    query = {"device_id": device_id}
+    etag = _version(client, query_string=query)
+
+    response = _save(client, "lights", TOUCHSCREEN["save"]["lights"], etag, query_string=query)
+
+    assert response.status_code == 404
+    assert "lights" not in client.get(CONFIG_URL, query_string=query).get_json()
+
+
 def test_a_touchscreen_groups_its_arrivals_by_route_and_a_save_without_the_switch_keeps_it(app, client, touchscreen):
     arrivals = client.get(CONFIG_URL, headers=_auth()).get_json()["arrivals"]
     assert arrivals["group_by_route"] is False
@@ -233,6 +331,15 @@ def test_a_save_needs_the_version_it_was_made_to(app, client, touchscreen):
         ("display", None),
         ("clock_format", "25h"),
         ("arrivals", {"stops": [{"source": "tfl"}]}),
+        ("lights", {"entities": []}),
+        ("lights", {"home_assistant_url": HOME_ASSISTANT}),
+        ("lights", {"home_assistant_url": HOME_ASSISTANT, "entities": [{"name": "Kitchen"}]}),
+        ("lights", {"home_assistant_url": HOME_ASSISTANT, "entities": [{"entity_id": "sensor.kitchen"}]}),
+        ("lights", {"home_assistant_url": HOME_ASSISTANT, "entities": [{"entity_id": "light.Kitchen"}]}),
+        ("lights", {"home_assistant_url": HOME_ASSISTANT, "entities": [{"entity_id": "light.kitchen", "name": ""}]}),
+        ("lights", {"home_assistant_url": HOME_ASSISTANT, "entities": [{"entity_id": "light.k", "name": "x" * 41}]}),
+        ("lights", {"home_assistant_url": HOME_ASSISTANT, "entities": [{"entity_id": "light.kitchen"}] * 33}),
+        ("lights", "http://homeassistant.local:8123"),
     ],
 )
 def test_a_section_its_types_model_refuses_is_a_400(app, client, touchscreen, section, body):

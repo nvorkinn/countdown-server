@@ -95,8 +95,8 @@ MIN_SECRET_LENGTH = 16
 # ConfigResponse's members, by their tag, `type`.
 CONFIGS = {"epaper": EpaperConfig, "touchscreen": TouchscreenConfig}
 # What a touchscreen's own settings panel changes, and so what a PUT may: its look, when it sleeps, its clock, its
-# language, how it shows lyrics, how soon it mentions a holiday, and its Podcasts tab.
-SAVED_HERE = frozenset({"clock_format", "language", "style", "display", "lyrics", "holidays", "podcasts"})
+# language, how it shows lyrics, how soon it mentions a holiday, its Podcasts tab, and the lights it may control.
+SAVED_HERE = frozenset({"clock_format", "language", "style", "display", "lyrics", "holidays", "podcasts", "lights"})
 
 
 @bp.post("/register")
@@ -198,7 +198,7 @@ def get_config(device_id: str, *, by_device: bool) -> ResponseReturnValue:  # no
     etag = config_sections.version_of(built)
     if etag in _etags(request.headers.get("If-None-Match", ""), weak=True):
         return "", 304, {"ETag": etag}
-    return built.model_dump(mode="json"), 200, {"ETag": etag}
+    return renderer_config.as_json(built), 200, {"ETag": etag}
 
 
 def _keep_left_out(sent: EpaperConfig | TouchscreenConfig, current: EpaperConfig | TouchscreenConfig) -> None:
@@ -212,6 +212,37 @@ def _keep_left_out(sent: EpaperConfig | TouchscreenConfig, current: EpaperConfig
         sent.parcels = sent.parcels.model_copy(update=kept)
     if sent.arrivals.group_by_route is None:
         sent.arrivals = sent.arrivals.model_copy(update={"group_by_route": current.arrivals.group_by_route})
+
+
+def _save_own(config: DeviceConfig, sent: EpaperConfig | TouchscreenConfig, changed: list[str]) -> str | None:
+    """Write a touchscreen's whole save to its settings; return why it can't be saved, or None once it's written.
+
+    `changed` is what the save changes of the config as it stands: anything but SAVED_HERE is refused.
+    """
+    if not isinstance(sent, TouchscreenConfig) or not set(changed) <= SAVED_HERE:
+        refused = [name for name in changed if name not in SAVED_HERE] or ["type"]
+        return f"only {', '.join(sorted(SAVED_HERE))} can be saved here, not {', '.join(refused)}"
+    config.clock_format = sent.clock_format
+    config.theme = sent.style.skin
+    config.theme_colour, config.theme_dynamic = config_sections.touchscreen_colour(sent.style)
+    # Its brightness and quiet hours too, each kept as saved if a device that doesn't know it yet sends none.
+    config_sections.set_section(config, "display", sent.display)
+    # A device that doesn't know its language yet sends none: it keeps what's saved.
+    if "language" in sent.model_fields_set:
+        config.language = sent.language
+    # A device that doesn't know lyrics yet sends none: it keeps what's saved.
+    if sent.lyrics is not None:
+        config.lyrics_size, config.lyrics_align = sent.lyrics.size, sent.lyrics.align
+    if sent.holidays is not None:
+        config.holidays_days_ahead = sent.holidays.days_ahead
+    # Left out, its Podcasts tab stays as it's saved.
+    if sent.podcasts is not None:
+        config_sections.set_section(config, "podcasts", sent.podcasts)
+    # A device that doesn't know lights yet sends none: it keeps what's saved. A sent null is no light controls.
+    # Last, as the one that may be refused (an address that isn't a Home Assistant's).
+    if "lights" in sent.model_fields_set:
+        return config_sections.set_section(config, "lights", sent.lights)
+    return None
 
 
 @bp.put("/config")
@@ -248,26 +279,10 @@ def put_config(device_id: str) -> ResponseReturnValue:
         for name in type(current).model_fields
         if name in sent.model_fields_set and getattr(sent, name) != getattr(current, name)
     )
-    if not isinstance(sent, TouchscreenConfig) or not set(changed) <= SAVED_HERE:
-        refused = [name for name in changed if name not in SAVED_HERE] or ["type"]
-        return jsonify(error=f"only {', '.join(sorted(SAVED_HERE))} can be saved here, not {', '.join(refused)}"), 400
     podcasts_turned = sent.podcasts is not None and sent.podcasts != current.podcasts
-    config.clock_format = sent.clock_format
-    config.theme = sent.style.skin
-    config.theme_colour, config.theme_dynamic = config_sections.touchscreen_colour(sent.style)
-    # Its brightness and quiet hours too, each kept as saved if a device that doesn't know it yet sends none.
-    config_sections.set_section(config, "display", sent.display)
-    # A device that doesn't know its language yet sends none: it keeps what's saved.
-    if "language" in sent.model_fields_set:
-        config.language = sent.language
-    # A device that doesn't know lyrics yet sends none: it keeps what's saved.
-    if sent.lyrics is not None:
-        config.lyrics_size, config.lyrics_align = sent.lyrics.size, sent.lyrics.align
-    if sent.holidays is not None:
-        config.holidays_days_ahead = sent.holidays.days_ahead
-    # Left out, its Podcasts tab stays as it's saved.
-    if sent.podcasts is not None:
-        config_sections.set_section(config, "podcasts", sent.podcasts)
+    if reason := _save_own(config, sent, changed):
+        db.session.rollback()
+        return jsonify(error=reason), 400
     db.session.commit()
     # Every screen's copy, as a save on the settings site does (the render pool never draws a touchscreen, so there's
     # nothing to queue). A change to its podcasts is the NRK provider's to read, from the subscriptions.
@@ -303,8 +318,10 @@ def put_config_section(device_id: str, section: str, *, by_device: bool) -> Resp
     if config_sections.version_of(current) not in _etags(if_match):
         return _stale()
     body = request.get_json(silent=True)
+    # A null clears a section that may be none (lights); for any other, and for a body that isn't JSON, a 400.
+    cleared = section in config_sections.NULLABLE and request.get_data().strip() == b"null"
     try:
-        if body is None:
+        if body is None and not cleared:
             raise ValueError  # noqa: TRY301 -- the same answer as a section the model refuses
         spliced = model.model_validate({**current.model_dump(mode="json"), section: body})
     except ValueError:  # pydantic's ValidationError is one
@@ -368,7 +385,7 @@ def _stale() -> ResponseReturnValue:
 def _saved(config: DeviceConfig) -> ResponseReturnValue:
     """Answer the config as saved, with its new version."""
     built = renderer_config.build(config, pairing_code=None)
-    return built.model_dump(mode="json"), 200, {"ETag": config_sections.version_of(built)}
+    return renderer_config.as_json(built), 200, {"ETag": config_sections.version_of(built)}
 
 
 @bp.get("/spotify/token")
