@@ -183,8 +183,10 @@ def test_stops_near_lists_six_tube_stations_and_twenty_stops_at_most(device):
 
     results = device.get("/api/stops/near?latitude=51.4948&longitude=-0.1001").get_json()
 
+    # Thirty bus stops nearer than every station don't crowd the stations out.
     assert len(results) == 20
-    assert all(r["mode"] == "bus" for r in results)
+    assert [r["id"] for r in results if r["mode"] == "tube"] == [f"940T{n}" for n in range(6)]
+    assert [r["id"] for r in results if r["mode"] == "bus"] == [f"490B{n:02}" for n in range(14)]
     assert [r["distance"] for r in results] == sorted(r["distance"] for r in results)
 
     responses.replace(responses.GET, f"{TFL}/StopPoint", json={"stopPoints": stop_points[:10]})

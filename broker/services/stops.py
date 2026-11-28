@@ -94,13 +94,16 @@ def search(query: str) -> list[dict[str, Any]]:
 def near(latitude: float, longitude: float) -> list[dict[str, Any]]:
     """Return the Tube stations and bus stops near a position, nearest first, as StopSearchResult with a `distance`.
 
-    Up to NEAR_TUBE_STATIONS Tube stations within NEAR_TUBE_METRES, and the bus stops within NEAR_BUS_METRES, at most
-    NEAR_RESULTS in all; each `distance` in whole metres. [] outside London, where TfL has none. Raises if TfL fails.
+    Up to NEAR_TUBE_STATIONS Tube stations within NEAR_TUBE_METRES, and the nearest bus stops within NEAR_BUS_METRES
+    to make NEAR_RESULTS in all; each `distance` in whole metres. [] outside London, where TfL has none. Raises if TfL
+    fails.
     """
     by_distance = sorted(tfl.stops_near(latitude, longitude), key=lambda result: result["distance"])
     tube = [r for r in by_distance if r["mode"] == "tube" and r["distance"] <= NEAR_TUBE_METRES][:NEAR_TUBE_STATIONS]
+    # The stations keep their places: in central London 20 bus stops are nearer than the nearest station.
     bus = [r for r in by_distance if r["mode"] != "tube" and r["distance"] <= NEAR_BUS_METRES]
-    nearest = sorted(tube + bus, key=lambda result: result["distance"])[:NEAR_RESULTS]
+    bus = bus[: NEAR_RESULTS - len(tube)]
+    nearest = sorted(tube + bus, key=lambda result: result["distance"])
     return [
         result
         | {
