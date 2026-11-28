@@ -38,24 +38,42 @@ def _cookie(request: requests.PreparedRequest) -> str:
     return cookie
 
 
-def _token_endpoints(cookie="cookie-2"):
+def _token_endpoints(cookie="session-2"):
     responses.post("https://radio.nrk.no/auth/csrf_init", json={})
     responses.get("https://radio.nrk.no/auth/contextinfo", json={"clientId": "radio.nrk.no.web"})
     responses.post(
         "https://radio.nrk.no/auth/session/tokenforsub/_",
         json=TOKEN_ANSWER,
-        headers={"Set-Cookie": f"nrk.login={cookie}; Domain=radio.nrk.no; Path=/; Secure; HttpOnly"},
+        headers={"Set-Cookie": f"nrk.auth.v2={cookie}; Domain=radio.nrk.no; Path=/; Secure; HttpOnly"},
     )
 
 
 @responses.activate
-def test_renew_swaps_the_cookie_for_a_token():
-    _token_endpoints(cookie="cookie-3")
+def test_renew_swaps_the_cookies_for_a_token_and_keeps_what_nrk_set():
+    _token_endpoints(cookie="session-3")
 
-    session = nrk.renew("cookie-1")
+    session = nrk.renew("Cookie: nrk.login=1; nrk.auth.v2=session-1; nrk.auth.h=h-1")
 
-    assert (session.access_token, session.cookie, session.user_id) == ("access-1", "cookie-3", "nrk-sub-1")
-    assert "nrk.login=cookie-1" in _cookie(responses.calls[0].request)
+    assert (session.access_token, session.user_id) == ("access-1", "nrk-sub-1")
+    assert session.cookie == "nrk.login=1; nrk.auth.v2=session-3; nrk.auth.h=h-1"
+    assert _cookie(responses.calls[0].request) == "nrk.login=1; nrk.auth.v2=session-1; nrk.auth.h=h-1"
+
+
+def test_no_cookies_are_refused_without_asking_nrk():
+    with pytest.raises(nrk.SessionRefusedError):
+        nrk.renew("just-a-value")
+
+
+@pytest.mark.parametrize(
+    ("header", "cookies"),
+    [
+        ("a=1; b=2", {"a": "1", "b": "2"}),
+        ("Cookie: a=1;b=x=y;", {"a": "1", "b": "x=y"}),
+        (" a = 1 ; empty= ; noequals", {"a": "1"}),
+    ],
+)
+def test_a_cookie_header_is_read_by_name(header, cookies):
+    assert nrk.parse_cookies(header) == cookies
 
 
 @responses.activate
@@ -65,7 +83,7 @@ def test_a_session_nrk_signed_out_is_refused():
     responses.post("https://radio.nrk.no/auth/session/tokenforsub/_", status=401)
 
     with pytest.raises(nrk.SessionRefusedError):
-        nrk.renew("cookie-1")
+        nrk.renew("nrk.auth.v2=session-1")
 
 
 @responses.activate
@@ -75,7 +93,7 @@ def test_a_logged_out_answer_is_refused():
     responses.post("https://radio.nrk.no/auth/session/tokenforsub/_", json={"state": "LoggedOut", "session": None})
 
     with pytest.raises(nrk.SessionRefusedError):
-        nrk.renew("cookie-1")
+        nrk.renew("nrk.auth.v2=session-1")
 
 
 @responses.activate
@@ -83,7 +101,7 @@ def test_nrk_down_is_an_error_that_names_no_secret():
     responses.post("https://radio.nrk.no/auth/csrf_init", status=503)
 
     with pytest.raises(nrk.NrkError) as raised:
-        nrk.renew("secret-cookie")
+        nrk.renew("nrk.auth.v2=secret-cookie")
 
     assert "secret-cookie" not in str(raised.value)
 

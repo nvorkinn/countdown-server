@@ -554,7 +554,7 @@ class NrkSession(Model):
     """The NRK account linked to a user's account: NRK's session, as radio.nrk.no's web login leaves it.
 
     NRK has no sign-in for other apps, so the Account page signs in as radio.nrk.no does (clients/nrk.py) and keeps
-    only what that leaves: the `nrk.login` cookie, which renews the access token, and the token itself, both
+    only what that leaves: radio.nrk.no's cookies (a `Cookie` header), which renew the access token, and the token itself, both
     encrypted at rest, with the token's expiry and NRK's id for the person (`sub`), which its userdata addresses are
     by. The email and password are never kept. A session NRK refuses to renew is deleted (services/nrk_session.py).
     """
@@ -570,7 +570,7 @@ class NrkSession(Model):
 
     @property
     def cookie(self) -> str:
-        """The `nrk.login` cookie's value, decrypted."""
+        """radio.nrk.no's cookies, as a `Cookie` header, decrypted."""
         return decrypt(self.cookie_encrypted)
 
     @cookie.setter

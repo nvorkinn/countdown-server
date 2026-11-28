@@ -6,7 +6,7 @@ The Parcel API key also has a page of its own (/account/parcel, the contract's c
 key and a field to paste it into, and nothing else of the account. A touchscreen whose owner's account has no key
 shows a code that opens it on a phone.
 
-NRK is linked on a page of its own too (/account/nrk, the contract's connectNrkPage): radio.nrk.no's session cookie,
+NRK is linked on a page of its own too (/account/nrk, the contract's connectNrkPage): radio.nrk.no's session cookies,
 copied from a browser signed in there, since NRK's sign-in asks a check only its own page can pass. The server keeps
 and renews that session (services/nrk_session.py). It's the account's, for every touchscreen of the user's.
 """
@@ -251,9 +251,9 @@ NRK_ERRORS = frozenset({"refused", "unreachable", "empty"})
 @bp.route("/nrk", methods=["GET", "POST"])
 @require_paired_user
 def connect_nrk() -> ResponseReturnValue:
-    """Show the NRK link, and keep the radio.nrk.no session cookie posted once NRK takes it (connectNrkPage).
+    """Show the NRK link, and keep the radio.nrk.no session cookies posted once NRK takes it (connectNrkPage).
 
-    The cookie is kept encrypted and never logged. A post comes back here saying how it went (`linked=1`, or `error=`
+    The cookies are kept encrypted and never logged. A post comes back here saying how it went (`linked=1`, or `error=`
     refused, unreachable or empty).
     """
     user_id = signed_in_user()
@@ -281,12 +281,8 @@ def connect_nrk() -> ResponseReturnValue:
 
 
 def _session_cookie(pasted: str) -> str:
-    """Return the `nrk.login` cookie's value from what was pasted: the value alone, or `nrk.login=<value>`."""
-    value = pasted.strip().strip(";").strip()
-    name, sep, rest = value.partition("=")
-    if sep and name.strip() == nrk.SESSION_COOKIE:
-        value = rest.strip()
-    return value
+    """Return the cookies pasted (radio.nrk.no's `Cookie` request header) as a `Cookie` header, or "" for none."""
+    return nrk.cookie_header(nrk.parse_cookies(pasted))
 
 
 @bp.post("/nrk/disconnect")

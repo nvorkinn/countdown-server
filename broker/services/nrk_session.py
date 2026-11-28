@@ -1,14 +1,14 @@
 """A user's NRK session (models.NrkSession): linking it from the Account page, keeping its token fresh, and unlinking.
 
-The Account page's NRK page (/account/nrk, the contract's connectNrkPage) takes radio.nrk.no's session cookie from a
+The Account page's NRK page (/account/nrk, the contract's connectNrkPage) takes radio.nrk.no's session cookies from a
 browser signed in there (NRK's own sign-in asks a check only its page can pass), checks it by swapping it for a token
 (clients/nrk.renew), and keeps the session that leaves. Whatever
 calls NRK as the person (the NRK provider, a touchscreen's playback and progress routes) gets the token from
-access(), which renews it with the session cookie a few minutes before it expires, as radio.nrk.no does. A session NRK
+access(), which renews it with the session cookies a few minutes before it expires, as radio.nrk.no does. A session NRK
 refuses to renew is deleted, so the account shows NRK unlinked (getAccount's nrk.linked) until the owner signs in
 again, and what the provider made from it is deleted with it.
 
-The cookie and the token are encrypted at rest and never logged, nor is the person's NRK id or anything NRK says.
+The cookies and the token are encrypted at rest and never logged, nor is the person's NRK id or anything NRK says.
 """
 
 import logging
@@ -46,9 +46,9 @@ def owners() -> set[str]:
 
 
 def link(user_id: str, cookie: str) -> None:
-    """Keep the user's radio.nrk.no session (its `nrk.login` cookie), for all their screens, once NRK takes it.
+    """Keep the user's radio.nrk.no session (its cookies, as a `Cookie` header), for all their screens, once NRK takes it.
 
-    Raises clients.nrk.SessionRefusedError for a cookie NRK doesn't take, and NrkError when NRK can't be asked.
+    Raises clients.nrk.SessionRefusedError for cookies NRK doesn't take, and NrkError when NRK can't be asked.
     """
     _store(user_id, nrk.renew(cookie))
     # What a session before it made, if there was one: the provider writes the new one's.
