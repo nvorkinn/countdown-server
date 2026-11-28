@@ -11,9 +11,10 @@ on whose owner has NRK linked, as the broker writes it on every save) it reads, 
 - the owner's progress on those episodes, in one call per show (the `progresses` link the episodes page has);
 
 and writes them to `v1:podcasts:<device id>` (StoredPodcasts), with the contract's TTL. A cycle a config save started
-(`v1:sub:changed`) only reads the devices that are new, or whose owner or pins changed. A device whose owner's
-favourites or a show can't be read keeps what it had until its TTL; a show NRK no longer has is left out. A session
-NRK refuses to renew is unlinked (nrk_session.access), and its devices' lists deleted with it.
+(`v1:sub:changed`) only reads the devices that are new, whose owner or pins changed, or whose list is gone (linking
+NRK again deletes it). A device whose owner's favourites or a show can't be read keeps what it had until its TTL; a
+show NRK no longer has is left out. A session NRK refuses to renew is unlinked (nrk_session.access), and its devices'
+lists deleted with it.
 
 What's read in a cycle is shared by the devices it's read for: a show's catalogue by all of them, an owner's
 favourites and progress by all of theirs.
@@ -101,7 +102,7 @@ class NrkProvider(ProviderLoop):
                 for want in wanted:
                     if self._stopping.is_set():
                         break
-                    if self.nudged and self._read_for.get(want.device_id) == want:
+                    if self.nudged and self._unchanged(want):
                         continue
                     written += self._write(want, cycle)
             finally:
@@ -109,6 +110,14 @@ class NrkProvider(ProviderLoop):
                 db.session.remove()
         self.logger.debug("NRK: wrote %d keys for %d devices", written, len(wanted))
         return written
+
+    def _unchanged(self, want: Wanted) -> bool:
+        """Whether the device's list was last read for what it wants now, and is still stored.
+
+        A re-link (or an unlink and link again) deletes the list without changing what the device wants.
+        """
+        stored = bool(self.store.exists(store_keys.podcasts(want.device_id)))
+        return stored and self._read_for.get(want.device_id) == want
 
     def _wanted(self, device_ids: list[str]) -> list[Wanted]:
         """Return the subscribed devices that are touchscreens with podcasts on and an owner with NRK linked."""

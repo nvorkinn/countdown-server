@@ -5,9 +5,11 @@ What NRK answers here is made up in the shapes nrk-psapi reads (the login) and p
 
 import hashlib
 import json
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import requests
 import responses
 
 from broker.clients import nrk
@@ -23,6 +25,22 @@ TOKEN_ANSWER = {
         "expiresIn": 3600,
     },
 }
+
+
+def _json(request: requests.PreparedRequest) -> Any:
+    assert request.body is not None
+    return json.loads(request.body)
+
+
+def _query(request: requests.PreparedRequest) -> dict[str, list[str]]:
+    assert request.url is not None
+    return parse_qs(urlsplit(request.url).query)
+
+
+def _cookie(request: requests.PreparedRequest) -> str:
+    cookie = request.headers["Cookie"]
+    assert isinstance(cookie, str)
+    return cookie
 
 
 def _token_endpoints(cookie="cookie-2"):
@@ -78,21 +96,21 @@ def test_sign_in_goes_the_way_radio_nrk_nos_login_does():
     )
     calls = {(call.request.method, urlsplit(call.request.url).path): call.request for call in responses.calls}
     login = calls["POST", "/logginn"]
-    body = json.loads(login.body)
+    body = _json(login)
     assert body["username"] == "someone@example.com"
     assert body["clientId"] == "radio.nrk.no.web"
     assert body["hashedPassword"]["current"] == {"recipe": RECIPE, "hash": nrk.hash_password("hunter2", RECIPE)}
     # The exit URL already encoded, as the login page sends it.
-    assert parse_qs(urlsplit(login.url).query) == {"encodedExitUrl": ["https%3A%2F%2Fradio.nrk.no%2Fmittinnhold"]}
+    assert _query(login) == {"encodedExitUrl": ["https%3A%2F%2Fradio.nrk.no%2Fmittinnhold"]}
     # The callback takes the authorize request's query, the last redirect before the login page.
     callback = calls["GET", "/connect/authorize/callback"]
-    assert parse_qs(urlsplit(callback.url).query) == {
+    assert _query(callback) == {
         "client_id": ["radio.nrk.no.web"],
         "state": ["s1"],
         "code_challenge": ["c1"],
     }
     # And the token is asked for with the session's cookie.
-    assert "nrk.login=cookie-1" in calls["POST", "/auth/session/tokenforsub/_"].headers["Cookie"]
+    assert "nrk.login=cookie-1" in _cookie(calls["POST", "/auth/session/tokenforsub/_"])
     assert all("User-Agent" in call.request.headers for call in responses.calls)
 
 
@@ -114,7 +132,7 @@ def test_renew_swaps_the_cookie_for_a_token():
     session = nrk.renew("cookie-1")
 
     assert (session.access_token, session.cookie, session.user_id) == ("access-1", "cookie-3", "nrk-sub-1")
-    assert "nrk.login=cookie-1" in responses.calls[0].request.headers["Cookie"]
+    assert "nrk.login=cookie-1" in _cookie(responses.calls[0].request)
 
 
 @responses.activate
@@ -171,7 +189,7 @@ def test_a_position_is_put_as_radio_nrk_no_puts_it():
 
     nrk.put_progress("access-1", "nrk-sub-1", "dagsnytt_atten", "l_1", "PT17M37S")
 
-    assert json.loads(responses.calls[0].request.body) == {"position": "PT17M37S", "startPlaybackPosition": "PT17M37S"}
+    assert _json(responses.calls[0].request) == {"position": "PT17M37S", "startPlaybackPosition": "PT17M37S"}
 
 
 @responses.activate

@@ -4,7 +4,7 @@ The store contract's podcasts.json is the stored shape: the example touchscreen'
 then its pinned show (Abels tårn), as touchscreen.json's config pins it.
 """
 
-from datetime import UTC, datetime
+from datetime import datetime
 
 import fakeredis
 import pytest
@@ -18,6 +18,7 @@ from broker.db import db
 from broker.models import Device, DeviceConfig, NrkSession
 from broker.providers import nrk
 from broker.providers.nrk import NrkProvider
+from broker.services import nrk_session
 from tests import fake_nrk
 
 PODCASTS = fixtures.load("podcasts.json")
@@ -53,7 +54,7 @@ def touchscreen(app, store):
 
 @pytest.fixture
 def provider(app, store, touchscreen, fake):
-    return NrkProvider(app, store, clock=lambda: NOW.timestamp())
+    return NrkProvider(app, store, clock=NOW.timestamp)
 
 
 def stored(store, device_id=DEVICE):
@@ -132,6 +133,19 @@ def test_a_nudge_reads_only_the_devices_that_changed(app, provider, fake):
         db.session.commit()
     provider.run_cycle()
     assert len(fake.calls) > asked
+
+
+def test_a_nudge_reads_a_device_whose_list_a_new_link_deleted(app, provider, store):
+    provider.run_cycle()
+    with app.app_context():
+        # Signing in to NRK again (or unlinking and linking) deletes the list but changes nothing the device wants.
+        nrk_session.unlink(OWNER)
+        fake_nrk.link(OWNER)
+    assert stored(store) is None
+    provider.nudged = True
+
+    assert provider.run_cycle() == 1
+    assert stored(store) == StoredPodcasts.model_validate(PODCASTS["value"])
 
 
 def test_a_token_about_to_expire_is_renewed_first(app, provider, monkeypatch, fake):

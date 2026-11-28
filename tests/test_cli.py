@@ -329,6 +329,7 @@ def test_redis_subs_counts_each_source(app):
         "postcode: 0",
         "background: 0",
         "address: 0",
+        "nrk: 0",
     ]
 
 

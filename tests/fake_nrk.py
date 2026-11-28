@@ -137,7 +137,7 @@ class FakeNrk:
 
     def progresses(self, token: str, user_id: str, href: str) -> Any:
         self._call("progresses", token, user_id, href)
-        return progresses(href.split("/progress/podcast/")[1].split("?")[0])
+        return progresses(href.split("/progress/podcast/")[1].split("?", 1)[0])
 
     def manifest(self, episode_id: str) -> dict[str, Any]:
         self._call("manifest", episode_id)

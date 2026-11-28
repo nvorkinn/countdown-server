@@ -3,6 +3,7 @@
 import json
 import logging
 
+import fakeredis
 import pytest
 from countdown_api import fixtures
 from countdown_api import keys as store_keys
@@ -124,12 +125,11 @@ def test_an_episode_that_cant_be_played_has_no_playback():
     assert podcasts.playback({**fake_nrk.MANIFEST, "playable": {"assets": [{"format": "DASH"}]}}, None) is None
 
 
-class Store:
-    def __init__(self, values):
-        self.values = values
-
-    def get(self, key):
-        return self.values.get(key)
+def _store(values):
+    store = fakeredis.FakeRedis(decode_responses=True)
+    for key, value in values.items():
+        store.set(key, value)
+    return store
 
 
 def _config(podcasts_section):
@@ -138,7 +138,7 @@ def _config(podcasts_section):
 
 def test_the_stored_list_is_answered_as_stored(app):
     device_id = TOUCHSCREEN["device_id"]
-    store = Store(
+    store = _store(
         {
             store_keys.config(device_id): _config(TOUCHSCREEN["config"]["podcasts"]),
             store_keys.podcasts(device_id): json.dumps(PODCASTS["value"]),
@@ -157,9 +157,9 @@ def test_none_while_off_or_nothing_stored(app, section):
         values[store_keys.podcasts(device_id)] = json.dumps(PODCASTS["value"])
 
     with app.app_context():
-        assert podcasts.stored(Store(values), device_id) == PODCASTS["empty"]
+        assert podcasts.stored(_store(values), device_id) == PODCASTS["empty"]
 
 
 def test_an_unpaired_device_has_no_list(app):
     with app.app_context(), pytest.raises(panels.NotPairedError):
-        podcasts.stored(Store({}), TOUCHSCREEN["device_id"])
+        podcasts.stored(_store({}), TOUCHSCREEN["device_id"])

@@ -18,6 +18,7 @@ import hashlib
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
+from http.cookiejar import Cookie
 from typing import Any
 from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
 
@@ -205,9 +206,8 @@ def _token_for_sub(http: requests.Session) -> Session:
         if isinstance(expires_in, int | float) and not isinstance(expires_in, bool):
             expiry = time.time() + expires_in
     # The one this answer set, else the one the session had (the jar can hold it for radio.nrk.no and .radio.nrk.no).
-    cookie = response.cookies.get(SESSION_COOKIE) or next(
-        (c.value for c in reversed(list(http.cookies)) if c.name == SESSION_COOKIE and c.value), None
-    )
+    jar = [c.value for c in http.cookies if isinstance(c, Cookie) and c.name == SESSION_COOKIE and c.value]
+    cookie = response.cookies.get(SESSION_COOKIE) or (jar[-1] if jar else None)
     if not (isinstance(token, str) and token and isinstance(user_id, str) and user_id and expiry and cookie):
         msg = "NRK's token answer is missing a part"
         raise NrkError(msg)
