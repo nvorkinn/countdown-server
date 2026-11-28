@@ -27,6 +27,8 @@ from broker.models import (
     LANGUAGES,
     LAST_MINUTE_OF_DAY,
     LAYOUTS,
+    LIGHT_NAME_MAX,
+    LIGHTS_MAX,
     LYRICS_ALIGNS,
     LYRICS_SIZES,
     ORIENTATIONS,
@@ -876,7 +878,7 @@ PAGE_SECTIONS: dict[DeviceType, tuple[str | tuple[str, str], ...]] = {
     "epaper": ("general", "style_epaper", "layout", ("weather", "notice_board"), "arrivals", "integrations", "screen"),
     # What the tablet shows and nothing else: no integrations (its music is its own) but its parcel notices. The page's
     # sections follow the config's: the flat fields (general), its panels and parcels, then its style, display
-    # and lyrics.
+    # and lyrics, how soon it mentions a holiday, and the lights it may control.
     "touchscreen": (
         "general",
         "arrivals",
@@ -886,6 +888,7 @@ PAGE_SECTIONS: dict[DeviceType, tuple[str | tuple[str, str], ...]] = {
         "display",
         "lyrics",
         "holidays",
+        "lights",
         "screen",
     ),
 }
@@ -934,7 +937,7 @@ def _render_device_config(device_id: str, errors: list[str] | None = None) -> st
         # layout or orientation).
         touchscreen=device.type == "touchscreen",
         # A touchscreen's page saves a section at a time (config_sections.js), from the config as built and its version.
-        sections_config=built.model_dump(mode="json") if built else None,
+        sections_config=renderer_config.as_json(built) if built else None,
         config_version=config_sections.version_of(built) if built else None,
         sections=PAGE_SECTIONS[device.type],
         # A Norwegian notice board's household address, as saved (NoticeBoardAddress), or None.
@@ -954,6 +957,11 @@ def _render_device_config(device_id: str, errors: list[str] | None = None) -> st
         lyrics_sizes=LYRICS_SIZES,
         lyrics_aligns=LYRICS_ALIGNS,
         holidays_days_ahead=HOLIDAYS_DAYS_AHEAD,
+        # The Home Assistant lights it may control, as saved (the config's TouchscreenLights), or None.
+        lights=config.lights,
+        lights_max=LIGHTS_MAX,
+        light_name_max=LIGHT_NAME_MAX,
+        home_assistant_url_max=config_sections.HOME_ASSISTANT_URL_MAX,
         display_seen=_seen_ago(device.display_last_seen_at, now),
         screen_label=screen_label(device),
         has_frame=drawn is not None,
