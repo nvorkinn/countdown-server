@@ -1,6 +1,6 @@
 """A user's account: the services linked to it, which every screen they own can show.
 
-Spotify, Apple Music, GitHub, Parcel and Glowmarkt are linked once, to the signed-in user (auth.current_user), in rows
+Spotify, Apple Music, GitHub, Parcel, Glowmarkt and NRK are linked once, to the signed-in user (auth.current_user), in rows
 keyed by their user id (models.SpotifyToken and the rest); each screen switches each one on or off for itself
 (DeviceConfig.spotify_enabled and the rest). The providers still work screen by screen, writing each screen's own keys,
 so they reach a screen's services through its owner (Device.owner).
@@ -12,7 +12,7 @@ from countdown_api.models import AccountLink, DeviceAccount
 from sqlalchemy import select
 
 from broker.db import db
-from broker.models import Device, ParcelKey, SpotifyToken
+from broker.models import Device, NrkSession, ParcelKey, SpotifyToken
 from broker.services import device_keys
 
 if TYPE_CHECKING:
@@ -34,6 +34,7 @@ def links(user_id: str) -> DeviceAccount:
     return DeviceAccount(
         parcel=AccountLink(linked=db.session.get(ParcelKey, user_id) is not None),
         spotify=AccountLink(linked=db.session.get(SpotifyToken, user_id) is not None),
+        nrk=AccountLink(linked=db.session.get(NrkSession, user_id) is not None),
     )
 
 
