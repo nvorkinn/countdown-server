@@ -1,8 +1,10 @@
-"""A touchscreen's live feed (getFeed): its weather, arrivals and notices as server-sent events, each when it changes.
+"""A touchscreen's live feed (getFeed): its weather, arrivals, notices and podcasts as server-sent events, each when it
+changes.
 
-The panels come from the store alone (services/panels.py), which countdown's providers rewrite every half minute or so,
-so the feed reads them every POLL_S and sends whichever answer differs from the one it sent last, as an event named
-for it with that answer as its data: all three as the stream opens, then each again only when it changes. A comment
+The panels come from the store alone (services/panels.py, and services/podcasts.py's stored list), which the providers
+rewrite every half minute or so (the NRK provider every quarter of an hour), so the feed reads them every POLL_S and
+sends whichever answer differs from the one it sent last, as an event named for it with that answer as its data: all
+four as the stream opens, then each again only when it changes. A comment
 line every PING_S keeps the connection open through proxies, and tells the device the stream is still alive.
 
 A stream holds one of gunicorn's threads while it is open (gunicorn.conf.py), so it ends after LIFETIME_S and the
@@ -21,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from redis import RedisError
 
-from broker.services import panels
+from broker.services import panels, podcasts
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -49,6 +51,7 @@ READERS: dict[str, Callable[[Redis, str], dict[str, Any]]] = {
     "weather": panels.weather,
     "arrivals": panels.arrivals,
     "notices": panels.notices,
+    "podcasts": podcasts.stored,
 }
 
 

@@ -61,9 +61,12 @@ from broker.services import (
     frame_record,
     geoip,
     household_address,
+    nrk_session,
     pace,
     pairing,
+    panels,
     parcel_key,
+    podcasts,
     registration,
     render_jobs,
     renderer_config,
@@ -107,10 +110,14 @@ def _subscriptions() -> dict[str, set[str]]:
         # A Norwegian notice board's household address, for the bins provider:
         # "<street>|<house_number>|<postcode>|<city>".
         "address": set(),
+        # The touchscreens with podcasts on whose owner has NRK linked, for the NRK provider.
+        "nrk": set(),
     }
 
     # The users with a Parcel API key: a screen showing parcels is polled only if its owner has one.
     parcel_owners = set(db.session.scalars(db.select(ParcelKey.user_id)))
+    nrk_owners = nrk_session.owners()
+    types = dict(db.session.execute(db.select(Device.device_id, Device.type)).tuples())
     owners: dict[str, str | None] = {
         row.device_id: row.owner for row in db.session.execute(db.select(Device.device_id, Device.owner))
     }
@@ -124,6 +131,12 @@ def _subscriptions() -> dict[str, set[str]]:
             ("spotify", config.spotify_enabled),
             ("developer", config.developer_enabled),
             ("parcel", config.parcels_enabled and owners.get(config.device_id) in parcel_owners),
+            (
+                "nrk",
+                types.get(config.device_id) == "touchscreen"
+                and config.podcasts_enabled
+                and owners.get(config.device_id) in nrk_owners,
+            ),
         ):
             if on:
                 subs[source].add(config.device_id)
@@ -886,6 +899,7 @@ PAGE_SECTIONS: dict[DeviceType, tuple[str | tuple[str, str], ...]] = {
         "display",
         "lyrics",
         "holidays",
+        "podcasts",
         "screen",
     ),
 }
@@ -991,8 +1005,30 @@ def _render_device_config(device_id: str, errors: list[str] | None = None) -> st
         parcel_kept_hours=PARCEL_KEPT_HOURS,
         form_value=_form_value,
         parcel_problem=PARCEL_PROBLEMS.get(parcel_key.link_status(current_app.extensions["redis"], device_id)),
+        nrk_linked=nrk_session.linked(user_id),
+        podcast_pins=_podcast_pins(config) if device.type == "touchscreen" else [],
         errors=errors or [],
     )
+
+
+def _podcast_pins(config: DeviceConfig) -> list[dict[str, Any]]:
+    """Return the shows pinned to a touchscreen, in order, each {id, title, image_url} as its stored podcasts name it.
+
+    A show the NRK provider hasn't read for it yet is called by its id, with no picture.
+    """
+    try:
+        listed = podcasts.stored(current_app.extensions["redis"], config.device_id)["shows"]
+    except (panels.NotPairedError, RedisError):
+        listed = []
+    known = {show["id"]: show for show in listed}
+    return [
+        {
+            "id": podcast_id,
+            "title": known.get(podcast_id, {}).get("title", podcast_id),
+            "image_url": known.get(podcast_id, {}).get("image_url"),
+        }
+        for podcast_id in config.podcasts_pinned
+    ]
 
 
 @bp.post("/device/<device_id>/defaults")
