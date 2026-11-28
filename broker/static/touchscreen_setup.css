@@ -7,6 +7,7 @@
     --surface: #101a33;
     --surface-raised: #202b49;
     --border: #33405f;
+    --track: #354260;
     --ink: #f5f6ff;
     --muted: #aab5d0;
     --faint: #7785a8;
@@ -145,6 +146,15 @@ a {
 @media (prefers-reduced-motion: reduce) {
     .spinner {
         animation-duration: 6s;
+    }
+}
+
+/* The touchscreen's drawings of what to do on the phone (_phone_drawings.html), a size smaller on a short phone so the
+   button under the Spotify one stays in view. */
+@media (height < 760px) {
+    .step .spotify-pick {
+        width: 220px;
+        height: 300px;
     }
 }
 

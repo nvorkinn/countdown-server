@@ -9,6 +9,7 @@
     <meta name="theme-color" content="#090e1f">
     <title>{% if environment_label %}[{{ environment_label }}] {% endif %}{% block title %}Countdown{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='touchscreen_setup.css') }}">
+    {% block head %}{% endblock %}
 </head>
 <body>
     {% include "_environment_banner.html" %}

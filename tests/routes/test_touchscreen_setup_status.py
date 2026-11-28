@@ -21,6 +21,8 @@ from tests.routes.test_touchscreens import TOUCHSCREEN, _auth, _registered
 SETUP_URL = "/api/devices/setup"
 START = TOUCHSCREEN["setup_start"]
 DEVICE_NAME = TOUCHSCREEN["setup_soloist_report"]["soloist_device"]
+# The stylesheet of the touchscreen's drawings, which only the Spotify and Bluetooth steps show.
+DRAWINGS_STYLESHEET = "/static/vendor/the-max-mix/phone_drawings.css"
 
 
 def _report(client, body):
@@ -211,6 +213,10 @@ def test_the_whole_setup_runs_in_step_from_pairing_to_done(app, client, anonymou
     assert f"<strong>{DEVICE_NAME}</strong>" in pick
     assert '<a class="button" href="https://open.spotify.com/">Open Spotify</a>' in pick
     assert "data-reload-after-s" not in pick
+    # With the touchscreen's own drawing of picking it there (the-max-mix's PickInSpotify), under its name.
+    assert '<div class="spotify-pick" aria-hidden="true">' in pick
+    assert f"<span>{DEVICE_NAME}</span>" in pick
+    assert DRAWINGS_STYLESHEET in pick
 
     # Then where it is, which the owner may leave for later.
     located = _report(client, TOUCHSCREEN["setup_soloist_report"])
@@ -226,6 +232,8 @@ def test_the_whole_setup_runs_in_step_from_pairing_to_done(app, client, anonymou
     bluetooth = _phone(client, device_id).get_data(as_text=True)
     assert 'data-step="presence"' in bluetooth
     assert "Bluetooth" in bluetooth
+    assert '<div class="wifi-share phone-bluetooth" aria-hidden="true">' in bluetooth
+    assert DRAWINGS_STYLESHEET in bluetooth
 
     done = _report(client, TOUCHSCREEN["setup_finish"])
     assert done == SetupStatus.model_validate(TOUCHSCREEN["setup_done"])
