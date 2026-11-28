@@ -24,6 +24,7 @@ from countdown_api.models import (
     TouchscreenHolidays,
     TouchscreenLights,
     TouchscreenLyrics,
+    TouchscreenPodcasts,
     TouchscreenQuietHours,
     TouchscreenStyle,
     Weather,
@@ -98,7 +99,7 @@ def build(config: DeviceConfig, *, pairing_code: str | None) -> ConfigResponse:
     )
     if config.device.type == "touchscreen":
         # Paired by token, keeping its own time and playing its own music: nothing more than its language, its look,
-        # its screen's sleep and its parcel notices.
+        # its screen's sleep, its parcel notices and its podcasts.
         return TouchscreenConfig(
             device_id=device_id,
             type="touchscreen",
@@ -123,6 +124,9 @@ def build(config: DeviceConfig, *, pairing_code: str | None) -> ConfigResponse:
             lyrics=TouchscreenLyrics(size=config.lyrics_size, align=config.lyrics_align),
             holidays=TouchscreenHolidays(days_ahead=config.holidays_days_ahead),
             parcels=parcels,
+            # The owner's switch and pins: the tab shows while it's on and their account has NRK linked, which the
+            # touchscreen asks for itself (getAccount's nrk.linked).
+            podcasts=TouchscreenPodcasts(enabled=config.podcasts_enabled, pinned=list(config.podcasts_pinned)),
             # Saved only as the contract's TouchscreenLights (config_sections), or not at all: no light controls.
             lights=TouchscreenLights.model_validate(config.lights) if config.lights is not None else None,
         )

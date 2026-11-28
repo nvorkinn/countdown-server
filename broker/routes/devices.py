@@ -13,8 +13,11 @@ calls too, with its owner's login instead of the secret (auth.require_device_or_
 answer carries the config's version as its ETag, and a section's save needs it back as If-Match: a stale one is a 409,
 so whoever saved last isn't overwritten unseen.
 
-A touchscreen draws its own weather, arrivals and notices from the store (GET /weather, /arrivals and /notices), or
-reads all three live as server-sent events (GET /feed, services/feed.py).
+A touchscreen draws its own weather, arrivals and notices from the store (GET /weather, /arrivals and /notices), and
+its Podcasts tab's shows (GET /podcasts), or reads all four live as server-sent events (GET /feed, services/feed.py).
+An episode's audio and the owner's progress on it are read from NRK as it's asked (GET
+/podcasts/<show>/episodes/<episode>), and the position it reaches is passed back to NRK (PUT .../progress), with the
+owner's NRK session (services/nrk_session.py), which stays here.
 
 A device asks which services its owner's account has linked (GET /account, services/accounts.links), as the links
 aren't in its config: a touchscreen's settings then say how to set up one that isn't.
@@ -34,6 +37,7 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 import requests
 from countdown_api.models import (
     EpaperConfig,
+    PodcastProgressReport,
     SetupReport,
     SoloistApiKey,
     SoloistKeyCode,
@@ -51,7 +55,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from broker.auth import hash_secret, require_device_auth, require_device_or_owner, with_retry_after
-from broker.clients import spotify
+from broker.clients import nrk, spotify
 from broker.db import db
 from broker.models import (
     DEVICE_TYPES,
@@ -62,13 +66,15 @@ from broker.models import (
     FrameFormat,
     SpotifyToken,
 )
-from broker.routes.pages import _contract_errors, _publish_saved
+from broker.routes.pages import _contract_errors, _publish_saved, _write_subscriptions_to_redis
 from broker.services import (
     accounts,
     config_sections,
     config_store,
     feed,
+    nrk_session,
     panels,
+    podcasts,
     registration,
     renderer_config,
     soloist,
@@ -89,8 +95,8 @@ MIN_SECRET_LENGTH = 16
 # ConfigResponse's members, by their tag, `type`.
 CONFIGS = {"epaper": EpaperConfig, "touchscreen": TouchscreenConfig}
 # What a touchscreen's own settings panel changes, and so what a PUT may: its look, when it sleeps, its clock, its
-# language, how it shows lyrics, how soon it mentions a holiday, and the lights it may control.
-SAVED_HERE = frozenset({"clock_format", "language", "style", "display", "lyrics", "holidays", "lights"})
+# language, how it shows lyrics, how soon it mentions a holiday, its Podcasts tab, and the lights it may control.
+SAVED_HERE = frozenset({"clock_format", "language", "style", "display", "lyrics", "holidays", "podcasts", "lights"})
 
 
 @bp.post("/register")
@@ -229,6 +235,9 @@ def _save_own(config: DeviceConfig, sent: EpaperConfig | TouchscreenConfig, chan
         config.lyrics_size, config.lyrics_align = sent.lyrics.size, sent.lyrics.align
     if sent.holidays is not None:
         config.holidays_days_ahead = sent.holidays.days_ahead
+    # Left out, its Podcasts tab stays as it's saved.
+    if sent.podcasts is not None:
+        config_sections.set_section(config, "podcasts", sent.podcasts)
     # A device that doesn't know lights yet sends none: it keeps what's saved. A sent null is no light controls.
     # Last, as the one that may be refused (an address that isn't a Home Assistant's).
     if "lights" in sent.model_fields_set:
@@ -270,12 +279,15 @@ def put_config(device_id: str) -> ResponseReturnValue:
         for name in type(current).model_fields
         if name in sent.model_fields_set and getattr(sent, name) != getattr(current, name)
     )
+    podcasts_turned = "podcasts" in changed
     if reason := _save_own(config, sent, changed):
         db.session.rollback()
         return jsonify(error=reason), 400
     db.session.commit()
     # Every screen's copy, as a save on the settings site does (the render pool never draws a touchscreen, so there's
-    # nothing to queue).
+    # nothing to queue). A change to its podcasts is the NRK provider's to read, from the subscriptions.
+    if podcasts_turned:
+        _write_subscriptions_to_redis()
     config_store.publish_all()
     return _saved(config)
 
@@ -603,10 +615,91 @@ def notices(device_id: str) -> ResponseReturnValue:
     return _panel(panels.notices, device_id)
 
 
+@bp.get("/podcasts")
+@require_device_auth
+def get_podcasts(device_id: str) -> ResponseReturnValue:
+    """Answer the device's podcasts (StoredPodcasts), as the NRK provider stored them; none while there are none."""
+    return _panel(podcasts.stored, device_id)
+
+
+def _nrk_owner(device_id: str) -> str | ResponseReturnValue:
+    """Return the owner whose NRK the device plays from; the 409 for one unpaired or whose owner hasn't NRK linked."""
+    device = db.session.get_one(Device, device_id)
+    if device.paired_at is None or device.owner is None:
+        return jsonify(error="the device isn't paired yet"), 409
+    if not nrk_session.linked(device.owner):
+        return jsonify(error="the owner's account hasn't NRK linked"), 409
+    return device.owner
+
+
+def _nrk_failed(error: Exception) -> ResponseReturnValue:
+    current_app.logger.warning("NRK failed a touchscreen's podcast: %s", error)
+    return with_retry_after(jsonify(error="NRK couldn't be reached or refused"), 5), 502
+
+
+@bp.get("/podcasts/<podcast_id>/episodes/<episode_id>")
+@require_device_auth
+def get_podcast_playback(device_id: str, podcast_id: str, episode_id: str) -> ResponseReturnValue:  # noqa: PLR0911 -- an answer per failure
+    """Answer what to play for an episode, where the owner left it and how often to report (PodcastPlayback).
+
+    Read from NRK as it's asked: the episode's playback manifest, and the owner's NRK progress on it. 404 for an
+    episode NRK hasn't or can't play, 409 for a device unpaired or whose owner hasn't NRK linked, 502 when NRK fails.
+    """
+    if not podcasts.PODCAST_ID.match(podcast_id) or not podcasts.EPISODE_ID.match(episode_id):
+        return jsonify(error="no such episode"), 404
+    owner = _nrk_owner(device_id)
+    if not isinstance(owner, str):
+        return owner
+    try:
+        manifest = nrk.manifest(episode_id)
+        progress = nrk_session.call(
+            owner, lambda token, user_id: nrk.episode_progress(token, user_id, podcast_id, episode_id)
+        )
+    except nrk_session.NotLinkedError:
+        return jsonify(error="the owner's account hasn't NRK linked"), 409
+    except nrk.NotFoundError:
+        return jsonify(error="NRK has no such episode"), 404
+    except nrk.NrkError as error:
+        return _nrk_failed(error)
+    playback = podcasts.playback(manifest, progress)
+    if playback is None:
+        return jsonify(error="NRK can't play the episode"), 404
+    return playback.model_dump(mode="json"), 200, {"Cache-Control": "no-store"}
+
+
+@bp.put("/podcasts/<podcast_id>/episodes/<episode_id>/progress")
+@require_device_auth
+def put_podcast_progress(device_id: str, podcast_id: str, episode_id: str) -> ResponseReturnValue:
+    """Pass where the owner is in an episode (PodcastProgressReport) on to their NRK account: 204 once NRK has it.
+
+    400 for a body that isn't a report (or ids that aren't NRK's), 409 for a device unpaired or whose owner hasn't
+    NRK linked, 502 when NRK fails.
+    """
+    try:
+        report = PodcastProgressReport.model_validate(request.get_json(silent=True), strict=True)
+    except ValidationError:
+        return jsonify(error="send the position as a PodcastProgressReport"), 400
+    if not podcasts.PODCAST_ID.match(podcast_id) or not podcasts.EPISODE_ID.match(episode_id):
+        return jsonify(error="not an NRK show and episode"), 400
+    owner = _nrk_owner(device_id)
+    if not isinstance(owner, str):
+        return owner
+    position = podcasts.iso_duration(report.position_s)
+    try:
+        nrk_session.call(
+            owner, lambda token, user_id: nrk.put_progress(token, user_id, podcast_id, episode_id, position)
+        )
+    except nrk_session.NotLinkedError:
+        return jsonify(error="the owner's account hasn't NRK linked"), 409
+    except nrk.NrkError as error:
+        return _nrk_failed(error)
+    return "", 204
+
+
 @bp.get("/feed")
 @require_device_auth
 def device_feed(device_id: str) -> ResponseReturnValue:
-    """Stream the device's weather, arrivals and notices (getFeed), each again when it changes.
+    """Stream the device's weather, arrivals, notices and podcasts (getFeed), each again when it changes.
 
     The first reading is taken here, so a device that isn't paired, or a store that's down, is refused (409, 503) as
     the other panel routes refuse it, before the stream starts.

@@ -37,6 +37,8 @@
         parcels_days_ahead: parcels,
         parcels_kept_hours: parcels,
         stops_order: () => ["arrivals", { ...config.arrivals, stops: stops() }],
+        podcasts_enabled: podcasts,
+        podcasts_pinned: podcasts,
         weather_location: weather,
         weather_place_id: weather,
     };
@@ -109,6 +111,14 @@
                 days_ahead: daysAhead ? Number(daysAhead) : null,
                 kept_hours: Number(checked("parcels_kept_hours")),
             },
+        ];
+    }
+
+    function podcasts() {
+        const pinned = form.elements.podcasts_pinned.value;
+        return [
+            "podcasts",
+            { enabled: form.elements.podcasts_enabled.checked, pinned: pinned ? pinned.split(",") : [] },
         ];
     }
 

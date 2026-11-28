@@ -33,6 +33,7 @@
 </form>
 <form id="githubDisconnectForm" method="POST" action="{{ url_for('account.github_disconnect') }}"></form>
 <form id="parcelDisconnectForm" method="POST" action="{{ url_for('account.parcel_disconnect') }}"></form>
+<form id="nrkDisconnectForm" method="POST" action="{{ url_for('account.nrk_disconnect') }}"></form>
 
 <form class="settings" id="settingsForm" method="POST" action="{{ url_for('account.account') }}" autocomplete="off">
     <div class="integration-grid">
@@ -119,6 +120,19 @@
                     Parcel Premium is required.
                 </p>
             </div>
+        </section>
+
+        <section class="section integration">
+            <header class="card-header">
+                <h2 class="card-title">Podcasts</h2>
+            </header>
+            {% call service_row('NRK', nrk_linked) %}
+                {% if nrk_linked %}
+                    <button type="submit" form="nrkDisconnectForm" class="btn-action btn-delete" data-confirm="Sign out of NRK on all your screens?">Disconnect</button>
+                {% else %}
+                    <a href="{{ url_for('account.connect_nrk') }}" class="btn-action" style="text-decoration:none;">Connect</a>
+                {% endif %}
+            {% endcall %}
         </section>
 
         <section class="section integration">

@@ -16,6 +16,7 @@ erDiagram
     devices }o..o| glowmarkt_credentials : "owner's energy"
     devices }o..o| github_tokens : "owner's developer panel"
     devices }o..o| parcel_keys : "owner's parcel notices"
+    devices }o..o| nrk_sessions : "owner's NRK podcasts"
     devices ||--o{ soloist_keys : "its people's Soloist keys"
     devices ||--o{ soloist_codes : "codes to save them with"
     devices ||--o| touchscreen_setups : "a touchscreen's setup"
@@ -105,6 +106,13 @@ erDiagram
         string user_id PK "the owner"
         string key_encrypted
     }
+    nrk_sessions {
+        string user_id PK "the owner"
+        string nrk_user_id "NRK's sub"
+        string cookie_encrypted "nrk.login"
+        string access_token_encrypted
+        float expires_at
+    }
     soloist_keys {
         string device_id PK "the touchscreen"
         string person PK "its own name for them"
@@ -148,12 +156,13 @@ erDiagram
 | `glowmarkt_credentials` | linked Glowmarkt account | The password is encrypted. |
 | `github_tokens` | developer panel token | Encrypted. |
 | `parcel_keys` | parcel notices Parcel API key | Encrypted. |
+| `nrk_sessions` | linked NRK account | What radio.nrk.no's web login leaves (`services/nrk_session.py`): its `nrk.login` cookie and an access token, both encrypted, the token's expiry and NRK's id for the person. Never the email or password. The token is renewed with the cookie before it expires, by the NRK provider and the touchscreen's podcast routes; a session NRK refuses to renew is deleted. |
 | `soloist_keys` | touchscreen and person | A person's own Spotify Soloist API key, encrypted, sent only to the touchscreen it was saved for. `person` is the touchscreen's name for them. |
 | `soloist_codes` | live code | A touchscreen's code for one of its people to save their key with: 10 minutes, one use. Lapsed codes are swept whenever a new one is issued. |
 | `touchscreen_setups` | touchscreen that reports on its setup | What a touchscreen's setup needs kept, so that it and its owner's phone show the same step (`services/touchscreen_setup.py`): the PKCE challenge of its first Spotify sign-in (never the verifier), what the touchscreen reports (its Soloist's name and sign-in, its phone paired, finished) and what the phone's pages did (back from Spotify, location saved or skipped). Made by its first report, before it is paired; reset when it changes hands. |
 | `screen_defaults` | user and device type | The settings the user's new screens of that type start with: a snapshot of one screen's `device_config` columns (`services/screen_defaults.py` says which), applied the first time the user pairs with a screen. Not linked to the screen it was saved from. |
 
-- **Accounts.** The five login tables are keyed by the user id of a device's owner (`device_users`), not by screen: a login serves all
+- **Accounts.** The six login tables are keyed by the user id of a device's owner (`device_users`), not by screen: a login serves all
   of a user's screens, and each screen's own `*_enabled` column in `device_config` says whether it shows that service
   (`services/accounts.py`). The providers still work screen by screen, reaching a screen's login through its owner.
   Unpairing or forgetting a screen leaves its owner's logins alone.

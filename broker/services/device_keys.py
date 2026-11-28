@@ -9,6 +9,7 @@ The providers write each device's data under keys of its own (the store contract
     v1:pace:developer:<device id> its faster-refresh hint, while a release runs (1 min)
     v1:parcels:<device id>        the parcel provider's deliveries (12 h)
     v1:parcels-status:<device id> and whether Parcel takes the device's key (a day)
+    v1:podcasts:<device id>       the NRK provider's podcasts, from the owner's NRK session (6 h)
 
 Three other keys are the device's, and are looked after where they're written:
 
@@ -61,6 +62,11 @@ def parcels(device_id: str) -> list[str]:
     return [store_keys.parcels(device_id), store_keys.parcels_status(device_id)]
 
 
+def podcasts(device_id: str) -> list[str]:
+    """Return the keys made from the device's owner's NRK session (the NRK provider's): its podcasts."""
+    return [store_keys.podcasts(device_id)]
+
+
 def delete(keys: list[str]) -> None:
     """Delete `keys` from the store. Needs an app context; a Redis that can't be asked is logged, not raised."""
     redis: Redis = current_app.extensions["redis"]
@@ -81,6 +87,7 @@ def forget(device_id: str) -> None:
             *music(device_id),
             *developer(device_id),
             *parcels(device_id),
+            *podcasts(device_id),
             pairing_key.key(device_id),
         ]
     )

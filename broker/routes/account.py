@@ -5,6 +5,10 @@ Each screen's own page only switches each service on or off for that screen (ser
 The Parcel API key also has a page of its own (/account/parcel, the contract's connectParcelPage): where to find the
 key and a field to paste it into, and nothing else of the account. A touchscreen whose owner's account has no key
 shows a code that opens it on a phone.
+
+NRK is linked on a page of its own too (/account/nrk, the contract's connectNrkPage): the NRK email and password,
+which the server signs in with once as radio.nrk.no does and then forgets, keeping NRK's session
+(services/nrk_session.py). It's the account's, for every touchscreen of the user's.
 """
 
 from typing import TYPE_CHECKING
@@ -13,11 +17,11 @@ from cryptography.fernet import InvalidToken
 from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
 from broker.auth import require_paired_user, signed_in_user
-from broker.clients import apple_music, spotify
+from broker.clients import apple_music, nrk, spotify
 from broker.db import db
 from broker.models import GitHubToken, GlowmarktCredentials, ParcelKey, SpotifyToken
 from broker.routes.pages import _write_subscriptions_to_redis
-from broker.services import accounts, config_store, device_keys, parcel_key, render_jobs
+from broker.services import accounts, config_store, device_keys, nrk_session, parcel_key, render_jobs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -161,6 +165,7 @@ def _render_account() -> str:
         github_linked=db.session.get(GitHubToken, user_id) is not None,
         parcel_linked=parcel_key.has_key(db, user_id),
         parcel_status=_parcel_status(user_id),
+        nrk_linked=nrk_session.linked(user_id),
         glowmarkt={
             "username": creds.username if creds else "",
             "has_password": bool(creds and creds.password_encrypted),
@@ -236,4 +241,50 @@ def parcel_disconnect() -> ResponseReturnValue:
         accounts.forget_keys(user_id, device_keys.parcels)
         _write_subscriptions_to_redis()
         config_store.publish_all()
+    return redirect(url_for("account.account"))
+
+
+# What the NRK page can say went wrong, as its `error`.
+NRK_ERRORS = frozenset({"refused", "unreachable", "empty"})
+
+
+@bp.route("/nrk", methods=["GET", "POST"])
+@require_paired_user
+def connect_nrk() -> ResponseReturnValue:
+    """Show the NRK sign-in, and sign in with the email and password posted (the contract's connectNrkPage).
+
+    The password is only used for that one sign-in, never kept or logged, nor is the email: what's kept is NRK's
+    session. A sign-in comes back here saying how it went (`linked=1`, or `error=` refused, unreachable or empty).
+    """
+    user_id = signed_in_user()
+    if request.method == "POST":
+        email = request.form.get("nrk_email", "").strip()
+        password = request.form.get("nrk_password", "")
+        if not email or not password:
+            return redirect(url_for("account.connect_nrk", error="empty"))
+        try:
+            nrk_session.link(user_id, email, password)
+        except nrk.SignInRefusedError:
+            return redirect(url_for("account.connect_nrk", error="refused"))
+        except nrk.NrkError as error:
+            current_app.logger.warning("Couldn't sign in to NRK: %s", error)
+            return redirect(url_for("account.connect_nrk", error="unreachable"))
+        _write_subscriptions_to_redis()
+        return redirect(url_for("account.connect_nrk", linked=1))
+    return render_template(
+        "nrk_connect.html",
+        # The page alone: no sidebar of the user's screens.
+        screens=[],
+        nrk_linked=nrk_session.linked(user_id),
+        just_linked=request.args.get("linked") == "1",
+        error=error if (error := request.args.get("error")) in NRK_ERRORS else None,
+    )
+
+
+@bp.post("/nrk/disconnect")
+@require_paired_user
+def nrk_disconnect() -> ResponseReturnValue:
+    """Forget the account's NRK session, which takes the Podcasts tab off all the user's touchscreens."""
+    if nrk_session.unlink(signed_in_user()):
+        _write_subscriptions_to_redis()
     return redirect(url_for("account.account"))

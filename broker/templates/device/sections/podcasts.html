@@ -1,0 +1,43 @@
+{# A touchscreen's Podcasts tab (the config's TouchscreenPodcasts): whether it shows, and the NRK shows pinned to it
+   besides its owner's NRK favourites, picked from NRK's search (podcast_picker.js). NRK is the account's, on the
+   Account page. #}
+{% from "device/_controls.html" import service_row %}
+<section class="section section-panel" data-section="podcasts">
+    <header class="card-header">
+        <h2 class="card-title">Podcasts</h2>
+    </header>
+    {{ service_row('podcasts_enabled', 'NRK', config.podcasts_enabled, nrk_linked) }}
+    <div class="departures-grid">
+        <div>
+            <label class="field-caption" for="podcastSearchInput">Pin a show</label>
+            <div class="search-container">
+                <input type="text" id="podcastSearchInput" class="search-input" placeholder="Search NRK podcasts" autocomplete="off">
+                <span id="podcastSearchSpinner" class="search-spinner">Searching…</span>
+                <div id="podcastSearchResults" class="search-results"></div>
+            </div>
+        </div>
+        <div>
+            <p class="field-caption">Pinned</p>
+            <input type="hidden" name="podcasts_pinned" id="podcastsPinnedInput" value="{{ podcast_pins | map(attribute='id') | join(',') }}">
+            <div id="podcastsList" class="stops-list">
+                {% for show in podcast_pins %}
+                    <div class="stop-card" data-id="{{ show.id }}">
+                        <div class="stop-order">
+                            <span class="order-badge">{{ loop.index }}</span>
+                            {% if show.image_url %}<img class="mode-icon podcast-art" src="{{ show.image_url }}" alt="">{% endif %}
+                            <div class="item-text"><h4>{{ show.title }}</h4></div>
+                        </div>
+                        <div class="stop-actions">
+                            <button type="button" class="btn-action btn-move-up" title="Move Up">▲</button>
+                            <button type="button" class="btn-action btn-move-down" title="Move Down">▼</button>
+                            <button type="button" class="btn-action btn-delete" title="Remove">✕</button>
+                        </div>
+                    </div>
+                {% else %}
+                    <div class="empty-stops">None pinned.</div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</section>
+<script src="{{ url_for('static', filename='podcast_picker.js') }}" data-search-url="{{ url_for('podcast_search.search_podcasts') }}"></script>

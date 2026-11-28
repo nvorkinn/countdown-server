@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{# The NRK sign-in on a page of its own (the contract's connectNrkPage): the NRK email and password, which the server
+   signs in with once and forgets, keeping NRK's session. The Account page has the rest. #}
+
+{% block title %}Connect NRK · Countdown{% endblock %}
+{% block heading %}{% endblock %}
+{% block container_class %} nrk-connect{% endblock %}
+
+{% block head %}
+<style>
+    .nrk-connect { max-width: 560px; }
+    .nrk-connect .hero { display: block; }
+    .nrk-note {
+        margin-bottom: 22px; padding: 14px 16px; border-radius: 8px;
+        border: 1px solid var(--border); background: var(--bg-card); font-size: 15px; line-height: 1.45;
+    }
+    .nrk-note strong { display: block; }
+    .nrk-note.problem { border-color: var(--red); }
+    .nrk-form .btn-save { width: 100%; margin-top: 12px; }
+    .nrk-more { margin-top: 26px; font-size: 13px; color: var(--text-muted); }
+</style>
+{% endblock %}
+
+{% block hero %}
+<section class="hero">
+    <div>
+        <p class="kicker">NRK</p>
+        <h1>Connect NRK</h1>
+        <p class="hero-lede">Your NRK podcasts, on your touchscreens.</p>
+    </div>
+</section>
+{% endblock %}
+
+{% block content %}
+{% if just_linked and nrk_linked %}
+<p class="nrk-note" role="status"><strong>Connected.</strong> Your podcasts show in a minute.</p>
+{% elif error == 'refused' %}
+<p class="nrk-note problem" role="alert"><strong>NRK refused the email or password.</strong></p>
+{% elif error == 'unreachable' %}
+<p class="nrk-note problem" role="alert"><strong>NRK couldn't be reached.</strong> Try again in a minute.</p>
+{% elif error == 'empty' %}
+<p class="nrk-note problem" role="alert"><strong>Nothing to sign in with.</strong> Give your email and password.</p>
+{% elif nrk_linked %}
+<p class="nrk-note" role="status"><strong>Already connected.</strong> Sign in again to use another NRK account.</p>
+{% endif %}
+
+{% if not (just_linked and nrk_linked) %}
+<form class="nrk-form" method="POST" action="{{ url_for('account.connect_nrk') }}">
+    <div class="form-group">
+        <label for="nrk_email">Email</label>
+        <input type="email" id="nrk_email" name="nrk_email" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+    </div>
+    <div class="form-group">
+        <label for="nrk_password">Password</label>
+        <input type="password" id="nrk_password" name="nrk_password" autocomplete="current-password" required>
+    </div>
+    <button type="submit" class="btn-save">Sign in</button>
+</form>
+{% endif %}
+
+<p class="nrk-more">Disconnect any time on your <a href="{{ url_for('account.account') }}">account page</a>.</p>
+{% endblock %}

@@ -550,7 +550,7 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
     html = client.get("/device").get_data(as_text=True)
 
     # What the tablet shows (the time format, departures, weather, notice board and parcels), then its own style,
-    # display, lyrics, how soon it mentions a holiday and the lights it may control.
+    # display, lyrics, how soon it mentions a holiday, its podcasts and the lights it may control.
     titles = re.findall(r'<h2 class="card-title">([^<]+)</h2>', html)
     assert titles == [
         "General",
@@ -562,6 +562,7 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
         "Display",
         "Synced Lyrics",
         "Bank holidays",
+        "Podcasts",
         "Lights",
         "Screen",
     ]
@@ -571,9 +572,9 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
     assert len(re.findall(r'name="lights_entity_id"', html)) == 1
     assert re.findall(r'id="lyrics_size_([\w-]+)"[^>]*checked', html) == ["medium"]
     assert re.findall(r'id="lyrics_align_(\w+)"[^>]*checked', html) == ["left"]
-    # Its language, and as its music is its own, no integrations but its parcel notices.
+    # Its language, and as its music is its own, no integrations but its parcel notices and its podcasts.
     assert re.findall(r'id="language_(\w+)"[^>]*checked', html) == ["en"]
-    assert re.findall(r'name="(\w+_enabled)"', html) == ["parcels_enabled"]
+    assert re.findall(r'name="(\w+_enabled)"', html) == ["parcels_enabled", "podcasts_enabled"]
     # Nor an e-paper screen's pages of stops.
     assert "Two stops to a page" not in html
     assert "data-pages" not in html

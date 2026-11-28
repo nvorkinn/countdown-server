@@ -11,7 +11,7 @@ it; [the database](database.md) has the tables.
 | **Render pool** | [countdown](https://github.com/nvorkinn/countdown), on the same host | Workers and a ticker. Draws every screen in `v1:render:screens` from its config and panel data in Redis, and writes the frame back to Redis. It never calls the broker. |
 | **countdown's providers** | countdown, on the same host | Fetch TfL, Entur, weather and notice data for the stops and places in the broker's subscriptions, into Redis. |
 | **countdown-server** (the broker) | this repository | Device identities, pairing, settings, linked accounts, the configs and subscriptions in Redis, and serving frames. State is one SQLite file. |
-| **The broker's providers** | this repository, the broker's image | glow (energy), spotify (Spotify and Apple Music) and developer (GitHub). They need credentials only the broker holds, so they run here. |
+| **The broker's providers** | this repository, the broker's image | glow (energy), spotify (Spotify and Apple Music), developer (GitHub), parcel (Parcel), nrk (NRK podcasts) and background (the weather's photos). They need credentials only the broker holds, so they run here. |
 | **Caddy** | this repository (prod) or home-stack (dev) | caddy-docker-proxy: TLS and routing, from the Docker labels on each service, and the sign-in gate for browser pages. |
 | **Tinyauth** | this repository (prod) or home-stack (dev) | Answers Caddy's forward auth: checks the visitor's Pocket ID login and group against each app's `tinyauth.apps.*` labels, and passes the user on in `Remote-*` headers. |
 | **Pocket ID** | this repository (prod) or home-stack (dev) | The passkey-only identity provider, at `id.<domain>`. Users sign up and in here; the broker adds sign-ups to the `countdown` group through its API. |
@@ -34,7 +34,7 @@ flowchart TB
     subgraph broker["countdown-server"]
         BR["Flask app"]
         DB[("SQLite")]
-        BP["Providers: glow,<br/>spotify, developer"]
+        BP["Providers: glow, spotify,<br/>developer, parcel, nrk"]
     end
     RD[("Redis")]
     subgraph pid["countdown"]
@@ -90,6 +90,7 @@ broker to trust them. The broker has no user table: the Pocket ID user id is sto
 | **Spotify tokens** | Spotify OAuth, `/auth/spotify/callback` | `spotify_tokens`, plaintext, with the scopes granted | Refreshed by the music provider, and by `GET /api/devices/spotify/token`, which hands a touchscreen a short-lived access token (never the refresh token). |
 | **Apple Music user token** | MusicKit JS on the account page | `apple_music_tokens`, encrypted | Lasts about six months, can't be refreshed: cleared when Apple refuses it. |
 | **Glowmarkt password** | the owner, on the account page | `glowmarkt_credentials`, encrypted | Never leaves the broker's image: the glow provider signs in with it. |
+| **NRK session** | radio.nrk.no's web login, from the NRK email and password the owner types on `/account/nrk` | `nrk_sessions`, encrypted | NRK has no sign-in for other apps, so the broker signs in as radio.nrk.no does and forgets the password at once. Keeps the `nrk.login` cookie and the access token it renews it with (`auth/session/tokenforsub`), used by the NRK provider and the touchscreen's podcast routes; never sent to a device, the browser or a log. |
 | **Parcel API key** | the owner, on the account page | `parcel_keys`, encrypted | From the owner's own Parcel Premium account (web.parcelapp.net). Read through `services/parcel_key.get_parcel_api_key`; never sent to the browser or logged. |
 | **Soloist API key** | one of a touchscreen's people, on `/soloist` | `soloist_keys`, encrypted, by touchscreen and person | Each person's own, from their Spotify for Developers dashboard. The one saved key that leaves the broker: `GET /api/devices/soloist/key` sends it (`no-store`, never to a web page) to the touchscreen it was saved for, which starts Spotify Soloist with it for them. Never shown on the site or logged. Dropped when the touchscreen changes hands; only revoking it in the dashboard ends it. |
 | **Soloist key code** | `POST /api/devices/soloist/codes`, by a paired touchscreen | `soloist_codes` | 32 hex digits, 10 minutes, one use. In the link a person opens to paste their key (`/soloist`, public): it names the touchscreen and the person. |

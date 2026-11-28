@@ -102,7 +102,9 @@ def test_the_touchscreens_preflights_reach_the_broker(app):
     ] == []
     assert not [value for value in snippet.values() if "access-control" in str(value).lower()]
     routes = [
-        rule.rule for rule in app.url_map.iter_rules() if rule.rule.startswith("/api/devices/") or "search" in rule.rule
+        rule.rule
+        for rule in app.url_map.iter_rules()
+        if rule.rule.startswith(("/api/devices/", "/api/stops/", "/api/places/"))
     ]
     assert routes
     assert [route for route in routes if not _covered(route, _screen_api_paths())] == []

@@ -44,12 +44,14 @@ _SHARED = frozenset(
 )
 # An e-paper screen's other integrations' switches: a touchscreen's config has none of them.
 _EPAPER_INTEGRATIONS = frozenset({"spotify_enabled", "apple_music_enabled", "developer_enabled", "energy_enabled"})
+# A touchscreen's Podcasts tab, which only its config has.
+_TOUCHSCREEN_PODCASTS = frozenset({"podcasts_enabled", "podcasts_pinned"})
 
 # The settings saved and applied for each type of device, by DeviceConfig attribute: those above and the type's own
 # (models.TYPE_FIELDS).
 FIELDS: dict[DeviceType, frozenset[str]] = {
     "epaper": _SHARED | _EPAPER_INTEGRATIONS | TYPE_FIELDS["epaper"],
-    "touchscreen": _SHARED | TYPE_FIELDS["touchscreen"],
+    "touchscreen": _SHARED | _TOUCHSCREEN_PODCASTS | TYPE_FIELDS["touchscreen"],
 }
 
 

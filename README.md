@@ -5,7 +5,7 @@ The backend for **countdown**, the e-paper screens (an ESP32 driving a Waveshare
 
 - registers screens and pairs each with its owner's login;
 - hosts the settings site at **https://app.countdown.run**, and the screens' API at **https://api.countdown.run**;
-- holds every account a screen's owner links (Spotify, Apple Music, Glowmarkt, GitHub) and runs the providers that use
+- holds every account a screen's owner links (Spotify, Apple Music, Glowmarkt, GitHub, Parcel, NRK) and runs the providers that use
   them, so no credential leaves the broker;
 - writes each screen's config and subscriptions to Redis for countdown, and serves each screen the frame the render
   pool drew;
@@ -30,6 +30,7 @@ Routes and access rules are Docker labels on the service they belong to, not a s
 | `spotify-provider` | Fetches what each screen's Spotify and Apple Music are playing (every minute), their top lists (every 30 minutes) and the playing tracks' covers. |
 | `developer-provider` | Polls each screen's GitHub and AI plans for the developer panel (every 2 minutes, every 20 seconds while a release runs). |
 | `parcel-provider` | Reads each screen's active deliveries from the owner's Parcel account (every 20 minutes by day, not overnight) into `v1:parcels:<device id>`, and whether Parcel took the key into `v1:parcels-status:<device id>`. |
+| `nrk-provider` | Reads each touchscreen's podcasts from its owner's NRK account (favourites, then the shows pinned to it, each with its newest episodes and the owner's listening progress) every 15 minutes into `v1:podcasts:<device id>`. |
 | `background-provider` | Makes the weather panel's photos for the touchscreens' places, one per part of each day, 45 minutes before it starts (OpenAI's `OPENAI_IMAGE_MODEL`, gpt-image-2.6-sunburst at medium quality, or a curated picture if it fails), into `v1:background:<weather key>` and `v1:background-image:<sha256>`. |
 | `caddy`, `tinyauth`, `pocket-id`, `socket-proxy` | The edge, in the compose profile `edge` (prod only): [caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy), the login in front of protected routes, the passkey-only identity provider behind it, and the read-only Docker socket proxy the first two use. |
 | `redis` | The store shared with countdown. A cache only: nothing on disk. On the compose network as `redis`, and on the host's `127.0.0.1:6379` for countdown. |
@@ -37,8 +38,9 @@ Routes and access rules are Docker labels on the service they belong to, not a s
 | `db-viewer` | [sqlite-web](https://github.com/coleifer/sqlite-web) on the broker's database, read-only, in the compose profile `db-viewer` (dev/QA only; see [Database](#database)). |
 | `redis-viewer` | [Redis Insight](https://redis.io/insight/) on the store, in the compose profile `redis-viewer` (dev/QA only; see [Redis](#redis)). |
 
-The five providers run the broker's own image with another command and the broker's secrets. The glow, developer, parcel
-and background providers open the database read-only; the music provider writes refreshed Spotify tokens back. Each wakes at once when
+The six providers run the broker's own image with another command and the broker's secrets. The glow, developer, parcel
+and background providers open the database read-only; the music provider writes refreshed Spotify tokens back, and the
+NRK provider renewed NRK tokens. Each wakes at once when
 a config is saved (`v1:sub:changed`).
 
 ## The screen API
@@ -114,8 +116,8 @@ five are a `409` for a device that isn't a paired touchscreen. A touchscreen tha
 its keys. A key the touchscreen was already sent it still has: its person revokes it in their Spotify for Developers
 dashboard.
 
-**`GET /api/devices/account`** answers which services its owner's account has linked (`DeviceAccount`: `parcel` and
-`spotify`, each `{"linked": true|false}`), and never a login or key. The links are the account's, so they aren't in the
+**`GET /api/devices/account`** answers which services its owner's account has linked (`DeviceAccount`: `parcel`,
+`spotify` and `nrk`, each `{"linked": true|false}`), and never a login or key. The links are the account's, so they aren't in the
 config, whose `parcels.enabled` is off both while the screen's switch is off and while the account has no Parcel key:
 with this a touchscreen's settings tell the two apart, and say how to set Parcel up. `409` until the device is paired.
 
@@ -134,6 +136,15 @@ parcel provider's `v1:parcels:<device id>`, which its owner turns on in the tabl
 answered as its provider stored it (the store contract's keys and schemas), not worded as notices; one that's missing,
 or that the contract's model won't read, is `null` (and so are the weather warnings while its place isn't known). A device that isn't paired is a `409`, and Redis being down a `503` with
 `Retry-After`.
+
+Its Podcasts tab lists its owner's NRK favourites, then the shows pinned to it in its config's `podcasts`, each with
+its newest episodes and the owner's NRK listening progress: **`GET /api/devices/podcasts`** (`StoredPodcasts`, as the
+NRK provider stored it in `v1:podcasts:<device id>`; `{"fetched_at": null, "shows": []}` while there's none, or while
+its podcasts are off), also getFeed's `podcasts` event. An episode is played from NRK's own address:
+**`GET /api/devices/podcasts/<show>/episodes/<episode>`** (`PodcastPlayback`) reads NRK's playback manifest and the
+owner's progress on it as it's asked, and **`PUT .../progress`** (`PodcastProgressReport`, `204`) passes the position
+on to the owner's NRK account, as radio.nrk.no does, so the NRK app carries on from it. Both are a `409` while the
+owner's account hasn't NRK linked, and a `502` when NRK fails; NRK's tokens never leave the broker.
 
 The weather also carries the place's backgrounds so far (`background`, `v1:background:<key>`): one AI-made photo per part
 of the day, each named by its SHA-256. The screen loads each as a plain image from **`GET /api/backgrounds/<digest>`**
@@ -212,7 +223,13 @@ language, style, clock format and name, and on an HD screen (1872x1404) how the 
 credentials for music, GitHub, Parcel and Energy live at `/account`, shared across screens; blank replacement
 secret fields keep the saved credentials. The Parcel API key also has a page of its own, `/account/parcel` (the
 contract's `connectParcelPage`): where to find the key, a box with a Paste button, and nothing else of the account. A
-touchscreen whose owner's account has no key shows a code that opens it on a phone.
+touchscreen whose owner's account has no key shows a code that opens it on a phone. NRK is linked at `/account/nrk`
+(the contract's `connectNrkPage`): NRK has no sign-in for other apps, so the page takes the NRK email and password and
+signs in exactly as radio.nrk.no's web login does (`broker/clients/nrk.py`), then forgets the password and keeps only
+NRK's session (its `nrk.login` cookie, the access token and its expiry, and the person's NRK id), encrypted, renewing
+the token with the cookie before it expires. A session NRK refuses to renew is unlinked until the owner signs in again.
+A touchscreen's page has a Podcasts section: whether its tab shows, and the shows pinned to it, picked from NRK's
+search.
 
 Style has a large selected preview and a browsable strip of alternatives; Layout separately chooses the panel
 arrangement. Both use native radio choices (arrow keys to select), with scroll buttons when previews do not fit.
@@ -265,7 +282,7 @@ fields they don't know.
 rest:
   - resource: https://api.countdown.run/api/status/devices
     headers:
-      Authorization: !secret auth_broker_status_token   # "Bearer <STATUS_TOKEN>"
+      Authorization: !secret countdown_server_status_token   # "Bearer <STATUS_TOKEN>"
     scan_interval: 300
     sensor:
       - name: Countdown last seen
@@ -322,7 +339,7 @@ The app runs pending migrations on startup, so deploying is all a migration need
 
 **Code layout:** `broker/routes/` (Flask blueprints), `broker/services/` (the broker's own logic), `broker/clients/`
 (outside APIs), `broker/models.py` and `broker/migrations/` (the schema), `broker/cli.py` (admin commands), and the
-providers in `broker/providers/glow.py`, `broker/providers/music.py`, `broker/providers/developer.py` and `broker/providers/parcel.py`, which all
+providers in `broker/providers/glow.py`, `broker/providers/music.py`, `broker/providers/developer.py`, `broker/providers/parcel.py` and `broker/providers/nrk.py`, which all
 run on the loop in `broker/providers/loop.py`. `tests/` mirrors it.
 
 ## Admin commands

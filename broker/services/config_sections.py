@@ -1,8 +1,8 @@
 """Saving a device's config a section at a time (PUT /api/devices/config/{section}), and the config's version.
 
 A section is a top-level field of the contract's ConfigResponse that isn't read-only or the server's own (the
-contract's ConfigSection): `arrivals`, `style`, `lyrics`, `holidays`, `lights`, and the flat `clock_format` and
-`language` too.
+contract's ConfigSection): `arrivals`, `style`, `lyrics`, `holidays`, `podcasts`, `lights`, and the flat
+`clock_format` and `language` too.
 A save replaces one whole: the route puts the value into the config as it stands and validates the result with the
 device type's model, and set() then writes that section to the device's settings (DeviceConfig), as the settings
 page's form does. What the server works out itself (the notice board's country, the weather's location) is worked out
@@ -28,6 +28,7 @@ from countdown_api.models import (
     TouchscreenHolidays,
     TouchscreenLights,
     TouchscreenLyrics,
+    TouchscreenPodcasts,
     TouchscreenStyle,
     Weather,
 )
@@ -168,6 +169,12 @@ def _holidays(config: DeviceConfig, value: TouchscreenHolidays) -> None:
     config.holidays_days_ahead = value.days_ahead
 
 
+def _podcasts(config: DeviceConfig, value: TouchscreenPodcasts) -> None:
+    config.podcasts_enabled = value.enabled
+    # Left out is none pinned.
+    config.podcasts_pinned = list(value.pinned or [])
+
+
 # The longest Home Assistant address kept: far longer than any real one.
 HOME_ASSISTANT_URL_MAX = 200
 
@@ -253,6 +260,7 @@ SETTERS: dict[str, Callable[[DeviceConfig, Any], str | None]] = {
     "display": _display,
     "lyrics": _lyrics,
     "holidays": _holidays,
+    "podcasts": _podcasts,
     "lights": _lights,
 }
 # The sections a save may send null for, which clears them: the others always have a value.

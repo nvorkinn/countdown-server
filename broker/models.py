@@ -392,6 +392,10 @@ class DeviceConfig(Model):
     # How many days before a bank or public holiday the touchscreen's notice board mentions it (the config's
     # `holidays`), one of HOLIDAYS_DAYS_AHEAD.
     holidays_days_ahead: Mapped[HolidaysDaysAhead] = mapped_column(Integer, default=7, server_default=text("7"))
+    # A touchscreen's Podcasts tab (the config's `podcasts`): whether it shows, while the owner's account has NRK
+    # linked (NrkSession), and the NRK shows pinned to it besides the owner's favourites, by NRK id, in order.
+    podcasts_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    podcasts_pinned: Mapped[list[str]] = mapped_column(JSON, default=list, server_default=text("'[]'"))
     # The Home Assistant lights the touchscreen may control (the config's `lights`, TouchscreenLights), as the contract
     # spells them: {"home_assistant_url": ..., "entities": [{"entity_id": ..., "name": ...}]}, a light's name left out
     # when it has none. None for none: no light controls. No secret: Home Assistant's token is never here.
@@ -544,6 +548,43 @@ class ParcelKey(Model):
     @key.setter
     def key(self, plaintext: str) -> None:
         self.key_encrypted = encrypt(plaintext)
+
+
+class NrkSession(Model):
+    """The NRK account linked to a user's account: NRK's session, as radio.nrk.no's web login leaves it.
+
+    NRK has no sign-in for other apps, so the Account page signs in as radio.nrk.no does (clients/nrk.py) and keeps
+    only what that leaves: the `nrk.login` cookie, which renews the access token, and the token itself, both
+    encrypted at rest, with the token's expiry and NRK's id for the person (`sub`), which its userdata addresses are
+    by. The email and password are never kept. A session NRK refuses to renew is deleted (services/nrk_session.py).
+    """
+
+    __tablename__ = "nrk_sessions"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    nrk_user_id: Mapped[str] = mapped_column(String)
+    cookie_encrypted: Mapped[str] = mapped_column(String)
+    access_token_encrypted: Mapped[str] = mapped_column(String)
+    # A Unix timestamp: when NRK says the access token stops working.
+    expires_at: Mapped[float] = mapped_column(Float)
+
+    @property
+    def cookie(self) -> str:
+        """The `nrk.login` cookie's value, decrypted."""
+        return decrypt(self.cookie_encrypted)
+
+    @cookie.setter
+    def cookie(self, plaintext: str) -> None:
+        self.cookie_encrypted = encrypt(plaintext)
+
+    @property
+    def access_token(self) -> str:
+        """The access token, decrypted."""
+        return decrypt(self.access_token_encrypted)
+
+    @access_token.setter
+    def access_token(self, plaintext: str) -> None:
+        self.access_token_encrypted = encrypt(plaintext)
 
 
 class SoloistKey(Model):
