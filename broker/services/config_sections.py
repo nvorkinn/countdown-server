@@ -1,7 +1,7 @@
 """Saving a device's config a section at a time (PUT /api/devices/config/{section}), and the config's version.
 
 A section is a top-level field of the contract's ConfigResponse that isn't read-only or the server's own (the
-contract's ConfigSection): `arrivals`, `style`, `lyrics`, `holidays`, and the flat `clock_format` and `language` too.
+contract's ConfigSection): `arrivals`, `style`, `lyrics`, `holidays`, `podcasts`, and the flat `clock_format` and `language` too.
 A save replaces one whole: the route puts the value into the config as it stands and validates the result with the
 device type's model, and set() then writes that section to the device's settings (DeviceConfig), as the settings
 page's form does. What the server works out itself (the notice board's country, the weather's location) is worked out
@@ -25,6 +25,7 @@ from countdown_api.models import (
     TouchscreenDisplay,
     TouchscreenHolidays,
     TouchscreenLyrics,
+    TouchscreenPodcasts,
     TouchscreenStyle,
     Weather,
 )
@@ -165,6 +166,12 @@ def _holidays(config: DeviceConfig, value: TouchscreenHolidays) -> None:
     config.holidays_days_ahead = value.days_ahead
 
 
+def _podcasts(config: DeviceConfig, value: TouchscreenPodcasts) -> None:
+    config.podcasts_enabled = value.enabled
+    # Left out is none pinned.
+    config.podcasts_pinned = list(value.pinned or [])
+
+
 def _parcels(config: DeviceConfig, value: Parcels) -> None:
     config.parcels_enabled = value.enabled
     # Left out (a device older than them), each stays as saved; a sent null days_ahead is any day.
@@ -208,6 +215,7 @@ SETTERS: dict[str, Callable[[DeviceConfig, Any], str | None]] = {
     "display": _display,
     "lyrics": _lyrics,
     "holidays": _holidays,
+    "podcasts": _podcasts,
 }
 
 
