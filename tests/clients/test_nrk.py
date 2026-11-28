@@ -5,14 +5,16 @@ What NRK answers here is made up in the shapes nrk-psapi reads (the login) and p
 
 import hashlib
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-import requests
 import responses
 
 from broker.clients import nrk
+
+if TYPE_CHECKING:
+    import requests
 
 AUTHORIZE = "https://innlogging.nrk.no/connect/authorize?client_id=radio.nrk.no.web&state=s1&code_challenge=c1"
 RECIPE = {"algorithm": "cscrypt:4:8:1:32", "salt": "salt-1"}
@@ -28,8 +30,9 @@ TOKEN_ANSWER = {
 
 
 def _json(request: requests.PreparedRequest) -> Any:
-    assert request.body is not None
-    return json.loads(request.body)
+    body = request.body
+    assert isinstance(body, str | bytes)
+    return json.loads(body)
 
 
 def _query(request: requests.PreparedRequest) -> dict[str, list[str]]:
