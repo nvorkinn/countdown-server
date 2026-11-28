@@ -224,10 +224,11 @@ credentials for music, GitHub, Parcel and Energy live at `/account`, shared acro
 secret fields keep the saved credentials. The Parcel API key also has a page of its own, `/account/parcel` (the
 contract's `connectParcelPage`): where to find the key, a box with a Paste button, and nothing else of the account. A
 touchscreen whose owner's account has no key shows a code that opens it on a phone. NRK is linked at `/account/nrk`
-(the contract's `connectNrkPage`): NRK has no sign-in for other apps, so the page takes the NRK email and password and
-signs in exactly as radio.nrk.no's web login does (`broker/clients/nrk.py`), then forgets the password and keeps only
-NRK's session (its `nrk.login` cookie, the access token and its expiry, and the person's NRK id), encrypted, renewing
-the token with the cookie before it expires. A session NRK refuses to renew is unlinked until the owner signs in again.
+(the contract's `connectNrkPage`): NRK has no sign-in for other apps, and its own asks a Cloudflare Turnstile check only
+its page can pass, so the page takes radio.nrk.no's session cookie (`nrk.login`) copied from a browser signed in there.
+The broker checks it by swapping it for a token (`broker/clients/nrk.py`) and keeps NRK's session (the cookie, the access
+token and its expiry, and the person's NRK id), encrypted, renewing the token with the cookie before it expires. A
+session NRK refuses to renew is unlinked until the owner pastes a new cookie.
 A touchscreen's page has a Podcasts section: whether its tab shows, and the shows pinned to it, picked from NRK's
 search.
 

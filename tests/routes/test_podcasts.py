@@ -223,37 +223,38 @@ def test_the_account_page_offers_nrk(client, linked):
     assert 'action="/account/nrk/disconnect"' in page
 
 
-def test_the_nrk_page_asks_for_the_email_and_password(app, client):
+def test_the_nrk_page_asks_for_radio_nrk_nos_session_cookie(app, client):
     _paired(app, client)
 
     page = client.get("/account/nrk").get_data(as_text=True)
 
     assert "<h1>Connect NRK</h1>" in page
-    assert 'name="nrk_email"' in page
-    assert 'name="nrk_password"' in page
+    assert 'name="nrk_cookie"' in page
+    assert 'name="nrk_password"' not in page
     assert 'class="sidebar"' not in page
 
 
-def test_signing_in_keeps_only_nrks_session(app, client, monkeypatch):
+@pytest.mark.parametrize("pasted", [" cookie-0 ", "nrk.login=cookie-0;", "nrk.login = cookie-0"])
+def test_a_pasted_cookie_nrk_takes_is_kept_as_nrks_session(app, client, monkeypatch, pasted):
     device_id = _paired(app, client)
-    signed_in = []
+    renewed = []
     session = nrk.Session(cookie="cookie-1", access_token="token-1", expires_at=4_000_000_000, user_id="nrk-sub-1")
 
-    def sign_in(email, password):
-        signed_in.append((email, password))
+    def renew(cookie):
+        renewed.append(cookie)
         return session
 
-    monkeypatch.setattr(nrk, "sign_in", sign_in)
+    monkeypatch.setattr(nrk, "renew", renew)
 
-    response = client.post("/account/nrk", data={"nrk_email": " someone@example.com ", "nrk_password": "hunter2"})
+    response = client.post("/account/nrk", data={"nrk_cookie": pasted})
 
     assert response.headers["Location"] == "/account/nrk?linked=1"
-    assert signed_in == [("someone@example.com", "hunter2")]
+    assert renewed == ["cookie-0"]
     with app.app_context():
         row = db.session.get_one(NrkSession, _owner(app, device_id))
         assert (row.cookie, row.access_token, row.nrk_user_id) == ("cookie-1", "token-1", "nrk-sub-1")
         stored = json.dumps([row.cookie_encrypted, row.access_token_encrypted])
-    assert "hunter2" not in stored
+    assert "cookie-1" not in stored
     assert "token-1" not in stored
     assert device_id in app.extensions["redis"].sets["v1:sub:nrk"]
     assert "<strong>Connected.</strong>" in client.get(response.headers["Location"]).get_data(as_text=True)
@@ -262,31 +263,31 @@ def test_signing_in_keeps_only_nrks_session(app, client, monkeypatch):
 @pytest.mark.parametrize(
     ("error", "says"),
     [
-        (nrk.SignInRefusedError("NRK refused the email and password (400)"), "refused"),
-        (nrk.NrkError("Couldn't reach NRK for the login (ConnectionError)"), "unreachable"),
+        (nrk.SessionRefusedError("NRK's session isn't signed in"), "refused"),
+        (nrk.NrkError("Couldn't reach NRK for the session (ConnectionError)"), "unreachable"),
     ],
 )
-def test_a_sign_in_that_fails_says_why_and_keeps_nothing(app, client, monkeypatch, caplog, error, says):
+def test_a_cookie_that_fails_says_why_and_keeps_nothing(app, client, monkeypatch, caplog, error, says):
     device_id = _paired(app, client)
 
-    def sign_in(_email, _password):
+    def renew(_cookie):
         raise error
 
-    monkeypatch.setattr(nrk, "sign_in", sign_in)
+    monkeypatch.setattr(nrk, "renew", renew)
 
-    response = client.post("/account/nrk", data={"nrk_email": "someone@example.com", "nrk_password": "hunter2"})
+    response = client.post("/account/nrk", data={"nrk_cookie": "secret-cookie"})
 
     assert response.headers["Location"] == f"/account/nrk?error={says}"
     with app.app_context():
         assert db.session.get(NrkSession, _owner(app, device_id)) is None
-    assert "hunter2" not in caplog.text
-    assert "someone@example.com" not in caplog.text
+    assert "secret-cookie" not in caplog.text
 
 
-def test_a_blank_sign_in_asks_for_both(app, client):
+@pytest.mark.parametrize("pasted", ["", "   ", "nrk.login="])
+def test_nothing_pasted_asks_again(app, client, pasted):
     _paired(app, client)
 
-    response = client.post("/account/nrk", data={"nrk_email": "someone@example.com", "nrk_password": ""})
+    response = client.post("/account/nrk", data={"nrk_cookie": pasted})
 
     assert response.headers["Location"] == "/account/nrk?error=empty"
 

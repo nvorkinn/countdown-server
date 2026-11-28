@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{# The NRK sign-in on a page of its own (the contract's connectNrkPage): the NRK email and password, which the server
-   signs in with once and forgets, keeping NRK's session. The Account page has the rest. #}
+{# The NRK link on a page of its own (the contract's connectNrkPage): radio.nrk.no's session cookie, from a browser
+   signed in there, which the server keeps and renews. The Account page has the rest. #}
 
 {% block title %}Connect NRK · Countdown{% endblock %}
 {% block heading %}{% endblock %}
@@ -17,6 +17,8 @@
     .nrk-note strong { display: block; }
     .nrk-note.problem { border-color: var(--red); }
     .nrk-form .btn-save { width: 100%; margin-top: 12px; }
+    .nrk-steps { margin: 0 0 18px; padding-left: 20px; font-size: 15px; line-height: 1.5; }
+    .nrk-steps code { font-size: 14px; }
     .nrk-more { margin-top: 26px; font-size: 13px; color: var(--text-muted); }
 </style>
 {% endblock %}
@@ -35,26 +37,26 @@
 {% if just_linked and nrk_linked %}
 <p class="nrk-note" role="status"><strong>Connected.</strong> Your podcasts show in a minute.</p>
 {% elif error == 'refused' %}
-<p class="nrk-note problem" role="alert"><strong>NRK refused the email or password.</strong></p>
+<p class="nrk-note problem" role="alert"><strong>NRK didn't take that cookie.</strong> Copy it again from a signed-in radio.nrk.no.</p>
 {% elif error == 'unreachable' %}
 <p class="nrk-note problem" role="alert"><strong>NRK couldn't be reached.</strong> Try again in a minute.</p>
 {% elif error == 'empty' %}
-<p class="nrk-note problem" role="alert"><strong>Nothing to sign in with.</strong> Give your email and password.</p>
+<p class="nrk-note problem" role="alert"><strong>Nothing pasted.</strong></p>
 {% elif nrk_linked %}
-<p class="nrk-note" role="status"><strong>Already connected.</strong> Sign in again to use another NRK account.</p>
+<p class="nrk-note" role="status"><strong>Already connected.</strong> Paste another cookie to use another NRK account.</p>
 {% endif %}
 
 {% if not (just_linked and nrk_linked) %}
 <form class="nrk-form" method="POST" action="{{ url_for('account.connect_nrk') }}">
+    <ol class="nrk-steps">
+        <li>Sign in at <a href="https://radio.nrk.no" target="_blank" rel="noopener">radio.nrk.no</a>.</li>
+        <li>In the browser's developer tools, under Application (Storage in Firefox) › Cookies › https://radio.nrk.no, copy the value of <code>nrk.login</code>.</li>
+    </ol>
     <div class="form-group">
-        <label for="nrk_email">Email</label>
-        <input type="email" id="nrk_email" name="nrk_email" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+        <label for="nrk_cookie">nrk.login</label>
+        <input type="password" id="nrk_cookie" name="nrk_cookie" autocomplete="off" autocapitalize="off" spellcheck="false" required>
     </div>
-    <div class="form-group">
-        <label for="nrk_password">Password</label>
-        <input type="password" id="nrk_password" name="nrk_password" autocomplete="current-password" required>
-    </div>
-    <button type="submit" class="btn-save">Sign in</button>
+    <button type="submit" class="btn-save">Connect</button>
 </form>
 {% endif %}
 

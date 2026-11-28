@@ -1,7 +1,8 @@
 """A user's NRK session (models.NrkSession): linking it from the Account page, keeping its token fresh, and unlinking.
 
-The Account page's NRK page (/account/nrk, the contract's connectNrkPage) signs in with the email and password once
-(clients/nrk.sign_in) and keeps only the session that leaves; the password is forgotten as the request ends. Whatever
+The Account page's NRK page (/account/nrk, the contract's connectNrkPage) takes radio.nrk.no's session cookie from a
+browser signed in there (NRK's own sign-in asks a check only its page can pass), checks it by swapping it for a token
+(clients/nrk.renew), and keeps the session that leaves. Whatever
 calls NRK as the person (the NRK provider, a touchscreen's playback and progress routes) gets the token from
 access(), which renews it with the session cookie a few minutes before it expires, as radio.nrk.no does. A session NRK
 refuses to renew is deleted, so the account shows NRK unlinked (getAccount's nrk.linked) until the owner signs in
@@ -44,12 +45,12 @@ def owners() -> set[str]:
     return set(db.session.scalars(db.select(NrkSession.user_id)))
 
 
-def link(user_id: str, email: str, password: str) -> None:
-    """Sign in to NRK as the user and keep the session it leaves, for all their screens. The password isn't kept.
+def link(user_id: str, cookie: str) -> None:
+    """Keep the user's radio.nrk.no session (its `nrk.login` cookie), for all their screens, once NRK takes it.
 
-    Raises clients.nrk.SignInRefusedError for an email and password NRK refuses, and NrkError when NRK can't be asked.
+    Raises clients.nrk.SessionRefusedError for a cookie NRK doesn't take, and NrkError when NRK can't be asked.
     """
-    _store(user_id, nrk.sign_in(email, password))
+    _store(user_id, nrk.renew(cookie))
     # What a session before it made, if there was one: the provider writes the new one's.
     accounts.forget_keys(user_id, device_keys.podcasts)
 
