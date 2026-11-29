@@ -248,10 +248,11 @@ def zcta_shapes_from_shapefile(shp: bytes, dbf: bytes) -> Iterator[tuple[str, li
         parts, points = struct.unpack("<ii", record[36:44])
         starts = [*struct.unpack(f"<{parts}i", record[44 : 44 + 4 * parts]), points]
         coordinates = struct.unpack(f"<{2 * points}d", record[44 + 4 * parts : 44 + 4 * parts + 16 * points])
-        yield zip_code, [
+        rings = [
             [(coordinates[2 * i], coordinates[2 * i + 1]) for i in range(start, end)]
             for start, end in itertools.pairwise(starts)
         ]
+        yield zip_code, rings
 
 
 def _varints(numbers: list[int]) -> bytes:
