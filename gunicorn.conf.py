@@ -37,12 +37,14 @@ def post_worker_init(worker: Worker) -> None:
 
     Redis keeps nothing on disk, so this puts back what the render pool and providers read, as `flask config publish`
     does; Redis being down is logged and the broker serves regardless. The resync thread (config_store.start_resync)
-    brings back a Redis that restarts while the broker runs.
+    brings back a Redis that restarts while the broker runs. The clips' purge thread (clips.start_purge) cleans up
+    after the tablets' clips that are gone, every quarter of an hour.
     """
     # Here, not at the top: gunicorn reads this file before it loads the app, and the app's own modules with it.
     from broker.cli import publish_store  # noqa: PLC0415
-    from broker.services import config_store  # noqa: PLC0415
+    from broker.services import clips, config_store  # noqa: PLC0415
 
     with worker.wsgi.app_context():  # the app gunicorn loaded (wsgi:app)
         publish_store()
     config_store.start_resync(worker.wsgi)
+    clips.start_purge(worker.wsgi)
