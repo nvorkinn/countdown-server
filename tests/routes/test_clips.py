@@ -416,3 +416,72 @@ def test_a_deleted_clip_leaves_the_inbox_and_the_others_keep_theirs(app, client,
     assert _inbox(client, "1b2c3d4e5f60") == []
     assert len(_inbox(client, "2c3d4e5f6071")) == 1
     assert client.get(f"{URL}/{clip['id']}/media", headers=_auth("1b2c3d4e5f60")).status_code == 404
+
+
+# --- from the kiosk's own page (CORS) ------------------------------------------------------------
+
+KIOSK_ORIGIN = "http://127.0.0.1:7341"
+
+
+@pytest.mark.parametrize(
+    ("path", "method"),
+    [
+        ("/recipients", "GET"),
+        ("", "POST"),
+        ("", "GET"),
+        ("/abc/media", "GET"),
+        ("/abc/heard", "POST"),
+        ("/abc", "DELETE"),
+    ],
+)
+def test_the_kiosks_page_may_call_every_clip_route_with_its_secret(app, client, homeserver, path, method):
+    """The Max Mix calls them cross-origin with the Authorization header, so each needs a preflight first."""
+    app.config["TOUCHSCREEN_RETURN_ORIGINS"] = frozenset({KIOSK_ORIGIN})
+
+    response = client.options(
+        URL + path,
+        headers={
+            "Origin": KIOSK_ORIGIN,
+            "Access-Control-Request-Method": method,
+            "Access-Control-Request-Headers": "authorization, content-type",
+        },
+    )
+
+    assert response.headers["Access-Control-Allow-Origin"] == KIOSK_ORIGIN
+    assert method in response.headers["Access-Control-Allow-Methods"]
+    allowed = response.headers["Access-Control-Allow-Headers"].lower()
+    assert "authorization" in allowed
+    assert "content-type" in allowed
+
+
+def test_the_clip_routes_answers_carry_the_cors_headers_failures_included(app, client, homeserver):
+    app.config["TOUCHSCREEN_RETURN_ORIGINS"] = frozenset({KIOSK_ORIGIN})
+    origin = {"Origin": KIOSK_ORIGIN}
+
+    sent = client.post(
+        URL,
+        data={
+            "kind": "audio",
+            "duration_ms": "1000",
+            "recipients": ["1b2c3d4e5f60"],
+            "file": (io.BytesIO(WEBM), "c.webm"),
+        },
+        headers={**_auth(), **origin},
+        content_type="multipart/form-data",
+    )
+    [clip] = _inbox(client, "1b2c3d4e5f60")
+    answers = [
+        sent,
+        client.get(f"{URL}/{clip['id']}/media", headers={**_auth("1b2c3d4e5f60"), **origin}),
+        client.delete(f"{URL}/{clip['id']}", headers={**_auth("1b2c3d4e5f60"), **origin}),
+        client.get(f"{URL}/nope/media", headers={**_auth("1b2c3d4e5f60"), **origin}),
+    ]
+
+    assert [answer.status_code for answer in answers] == [201, 200, 204, 404]
+    assert all(answer.headers["Access-Control-Allow-Origin"] == KIOSK_ORIGIN for answer in answers)
+    assert (
+        client.get(URL, headers={**_auth(), "Origin": "https://elsewhere.example"}).headers.get(
+            "Access-Control-Allow-Origin"
+        )
+        is None
+    )

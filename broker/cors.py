@@ -11,10 +11,10 @@ Flask answers the preflight (OPTIONS) itself, without calling the route, so it n
 
 from flask import Flask, Response, current_app, request
 
-# The routes a touchscreen calls (the countdown-api contract's): its registration, config and Spotify token under
-# /api/devices/ (its location among them), the stop and place pickers' searches and current location, and a setup's
-# postcode lookup, nearby postcodes and nearby stops. The settings site's pages and the e-paper screens' frames aren't
-# here.
+# The routes a touchscreen calls (the countdown-api contract's): its registration, config, Spotify token and clips
+# (a multipart POST, and DELETE among them) under /api/devices/ (its location too), the stop and place pickers'
+# searches and current location, and a setup's postcode lookup, nearby postcodes and nearby stops. The settings site's
+# pages and the e-paper screens' frames aren't here.
 PATH_PREFIXES = ("/api/devices/",)
 PATHS = frozenset(
     {
