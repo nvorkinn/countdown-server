@@ -51,7 +51,7 @@ erDiagram
         float weather_lon
         string weather_design "columns, timeline, overview or poster"
         string layout "null for the screen's default, or a store contract layout"
-        string postcode "UK or Norwegian"
+        string postcode "UK or Norwegian, or a US ZIP code"
         bool spotify_enabled
         bool apple_music_enabled
         bool developer_enabled

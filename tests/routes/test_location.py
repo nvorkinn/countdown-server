@@ -86,7 +86,7 @@ def test_lookup_postcode_finds_a_norwegian_postcode_at_its_first_address(device)
     assert _query(0) == {"postnummer": "0150", "treffPerSide": "1"}
 
 
-@pytest.mark.parametrize("postcode", ["", "SW1A", "12345", "not a postcode", "S E 1 7 2 P U"])
+@pytest.mark.parametrize("postcode", ["", "SW1A", "123456", "1234-567", "not a postcode", "S E 1 7 2 P U"])
 @responses.activate
 def test_lookup_postcode_refuses_what_isnt_a_postcode(device, postcode):
     response = device.get("/api/postcodes/lookup", query_string={"postcode": postcode})

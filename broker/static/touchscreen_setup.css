@@ -464,6 +464,14 @@ a.button.is-quiet:visited {
     color: #fff;
 }
 
+/* A New York subway line, as the MTA draws it: its letter or number in a circle of its colour. */
+.chip.is-bullet {
+    min-width: 1.6em;
+    padding: 2px 4px;
+    border-radius: 999px;
+    text-align: center;
+}
+
 .chip.is-more {
     background: var(--surface-raised);
     color: var(--muted);

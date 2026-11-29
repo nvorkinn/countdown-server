@@ -29,13 +29,16 @@ from countdown_api.models import (
     StoredLocation,
     StoredMetAlerts,
     StoredMetOfficeWarnings,
+    StoredMtaAlerts,
     StoredNetworkStatus,
+    StoredNwsAlerts,
     StoredRoadDisruptions,
     StoredStationDisruptions,
 )
 from flask import current_app
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from broker.clients import mta
 from broker.services.household_address import member_of
 
 if TYPE_CHECKING:
@@ -95,12 +98,15 @@ def notices(store: Redis, device_id: str) -> dict[str, Any]:
     every Tube line's status (a London device's Tube status panel, shown when its notice board is empty); and
     for one with parcels switched on, its parcels, as the parcel provider stored them (already narrowed to those its
     settings show). Its Entur stops' situations (Entur's disruption messages on each stop and the lines serving it)
-    come whatever its postcode, as its TfL stops' do.
+    come whatever its postcode, as its TfL stops' do. Only for a US ZIP code, the National Weather Service's alerts at
+    its place; and for a device with MTA stops, whatever its postcode, the MTA's subway alerts about its stations and the
+    lines that stop there (stored for the whole subway, narrowed here).
     """
     settings = config(store, device_id)
     board = settings.notice_board
     tfl_stops = [stop.id for stop in settings.arrivals.stops if stop.source == "tfl"]
     entur_stops = [stop.id for stop in settings.arrivals.stops if stop.source == "entur"]
+    mta_stops = [stop.id for stop in settings.arrivals.stops if stop.source == "mta"]
     stop_keys: list[tuple[str, type[BaseModel]]] = []
     for stop_id in tfl_stops:
         stop_keys += [
@@ -109,6 +115,8 @@ def notices(store: Redis, device_id: str) -> dict[str, Any]:
         ]
     stop_keys += [(store_keys.entur_situations(stop_id), StoredEnturSituations) for stop_id in entur_stops]
     area = _area_keys(settings, device_id, has_tfl_stops=bool(tfl_stops))
+    if mta_stops:
+        area.append(("mta_alerts", store_keys.MTA_ALERTS, StoredMtaAlerts))
     wanted = stop_keys + [(name, model) for _, name, model in area]
     names = [name for name, _ in wanted]
     values = iter(
@@ -133,6 +141,8 @@ def notices(store: Redis, device_id: str) -> dict[str, Any]:
     location = found.pop("location", None)
     if "metalerts" in found:
         found["metalerts"] = _covering(found["metalerts"], location)
+    if "mta_alerts" in found:
+        found["mta_alerts"] = _about_stations(found["mta_alerts"], mta_stops)
     return answer | found
 
 
@@ -143,7 +153,8 @@ def _area_keys(
 
     Only for a UK postcode, its UK sources; only for a Norwegian one, its location and MET Norway's warnings and, with
     an address, the household's bins (the key is the SHA1 of its v1:sub:address member, so it names no home in a log);
-    the Tube's status with TfL stops or a UK postcode; and the device's parcels while they're switched on.
+    only for a US one, the National Weather Service's alerts at it; the Tube's status with TfL stops or a UK postcode;
+    and the device's parcels while they're switched on.
     """
     board = settings.notice_board
     keys: list[tuple[str, str, type[BaseModel]]] = []
@@ -162,11 +173,39 @@ def _area_keys(
         ]
         if board.address is not None:
             keys.append(("bins", store_keys.bins(member_of(board.address, board.postcode)), StoredBinCollections))
+    if board.country == "US" and board.postcode is not None:
+        keys.append(("nws", store_keys.nws(board.postcode), StoredNwsAlerts))
     if has_tfl_stops or uk:
         keys.append(("tfl_network", store_keys.TFL_NETWORK, StoredNetworkStatus))
     if settings.parcels is not None and settings.parcels.enabled:
         keys.append(("parcels", store_keys.parcels(device_id), ParcelList))
     return keys
+
+
+def _about_stations(alerts: dict[str, Any] | None, stop_ids: list[str]) -> dict[str, Any] | None:
+    """Return the stored MTA alerts with only those about the device's stations, in the feed's order; None without.
+
+    An alert is about a station when its stop_ids name it (a platform's, 127N or 127S, is its station's, 127) or its
+    route_ids name a line that stops there (the station's routes in MTA's static GTFS, mta.route_ids).
+    """
+    if alerts is None:
+        return None
+    stations = {stop_id.removeprefix(mta.PREFIX) for stop_id in stop_ids}
+    routes = mta.route_ids(stop_ids)
+    return {
+        **alerts,
+        "alerts": [
+            alert
+            for alert in alerts.get("alerts") or []
+            if any(_station_of(stop) in stations for stop in alert.get("stop_ids") or [])
+            or any(route in routes for route in alert.get("route_ids") or [])
+        ],
+    }
+
+
+def _station_of(stop_id: str) -> str:
+    """Return the station a GTFS stop id is of: a platform's (127N, 127S) is its station's (127), a station's its own."""
+    return stop_id[:-1] if stop_id[-1:] in {"N", "S"} and stop_id[:-1] else stop_id
 
 
 def _covering(metalerts: dict[str, Any] | None, location: dict[str, Any] | None) -> dict[str, Any] | None:

@@ -108,6 +108,8 @@ def build(config: DeviceConfig, *, pairing_code: str | None) -> ConfigResponse:
             brightness_control=config.brightness_control,
             clock_format=config.clock_format,
             language=config.language,
+            # The clock's, which the touchscreen sets its own to: none while nothing says where it is.
+            timezone=timezone(country, stop_ids) if country is not None or stop_ids else None,
             arrivals=arrivals,
             weather=weather,
             notice_board=notice_board,
@@ -195,11 +197,16 @@ def for_store(device: Device) -> ConfigResponse | None:
     return build(device.config, pairing_code=None)
 
 
+# Each country's time zone, and each stop source's country. New York's is the only US one, for now: its subway's.
+TIME_ZONES = {"GB": "Europe/London", "NO": "Europe/Oslo", "US": "America/New_York"}
+SOURCE_COUNTRIES = {"tfl": "GB", "entur": "NO", "mta": "US"}
+
+
 def timezone(country: str | None, stop_ids: list[str]) -> str:
     """Return the screen's time zone: its postcode's country's, or, without a postcode, its first stop's."""
     if country is None and stop_ids:
-        country = "NO" if stops.source_of(stop_ids[0]) == "entur" else "GB"
-    return "Europe/Oslo" if country == "NO" else "Europe/London"
+        country = SOURCE_COUNTRIES[stops.source_of(stop_ids[0])]
+    return TIME_ZONES.get(country or "GB", TIME_ZONES["GB"])
 
 
 def _glowmarkt_enabled(creds: GlowmarktCredentials | None) -> bool:

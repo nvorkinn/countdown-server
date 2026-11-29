@@ -593,7 +593,10 @@ def test_a_code_hands_a_device_to_the_user_who_enters_it(app, paired_client):
         ("   ", ""),
         ("London", None),
         ("SW1A", None),
-        ("12345", None),
+        ("12345", "12345"),
+        ("10036-1234", "10036"),
+        ("100361234", "10036"),
+        ("123456", None),
         ("SW1A 1AAA", None),
         ("0150", "0150"),
         (" 9 0 1 0 ", "9010"),
@@ -653,7 +656,7 @@ def test_device_config_post_rejects_invalid_postcode_and_saves_nothing(app, pair
         "/device", data={"interval": "30", "postcode": "not a postcode", "weather_location": "Leeds"}
     )
     assert response.status_code == 400
-    assert b"valid UK or Norwegian postcode" in response.data
+    assert b"valid UK or Norwegian postcode, or US ZIP code" in response.data
 
     with app.app_context():
         config = db.session.get_one(DeviceConfig, device_id)
@@ -704,7 +707,7 @@ def test_device_config_post_reports_every_invalid_field_at_once(paired_client, w
 
     assert response.status_code == 400
     assert b"find &#34;Nowhere&#34;" in response.data
-    assert b"valid UK or Norwegian postcode" in response.data
+    assert b"valid UK or Norwegian postcode, or US ZIP code" in response.data
 
 
 def _wrong_codes(client, times, ip="203.0.113.7"):

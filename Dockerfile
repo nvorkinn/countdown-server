@@ -15,6 +15,16 @@ FROM fetch AS places
 ARG PLACES_VERSION
 RUN python /fetch_geodata.py places /geodata
 
+# The US ZIP codes' centres and counties (the Census's, rarely changed) and New York's subway stations (MTA's static
+# GTFS, a few times a year).
+FROM fetch AS zctas
+ARG ZCTAS_VERSION
+RUN python /fetch_geodata.py zctas /geodata
+
+FROM fetch AS mta
+ARG MTA_VERSION
+RUN python /fetch_geodata.py mta /geodata
+
 FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 
 # The Python .python-version pins, which the tests run on (Dependabot leaves its minor version alone).
@@ -34,6 +44,8 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 COPY --from=dbip /geodata/ geodata/
 COPY --from=places /geodata/ geodata/
+COPY --from=zctas /geodata/ geodata/
+COPY --from=mta /geodata/ geodata/
 COPY broker/ broker/
 COPY wsgi.py gunicorn.conf.py ./
 

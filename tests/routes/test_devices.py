@@ -234,6 +234,8 @@ def test_the_config_gives_each_stop_its_source(app, client, register_device):
         ("0150", ["490000254W"], "NO", "Europe/Oslo"),
         ("SW1A 1AA", ["NSR:StopPlace:58366"], "GB", "Europe/London"),
         ("", ["NSR:StopPlace:58366", "490000254W"], None, "Europe/Oslo"),
+        ("10036", ["490000254W"], "US", "America/New_York"),
+        ("", ["MTA:127"], None, "America/New_York"),
     ],
 )
 def test_the_config_time_zone_follows_postcode_then_first_stop(

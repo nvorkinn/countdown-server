@@ -1,8 +1,9 @@
 """Where a kiosk is, for its setup's location step: the postcodes near a position, a postcode's place, its stops.
 
 The step runs on the owner's phone: the phone says where it is itself, and is answered the UK postcodes nearest that
-(/api/postcodes/near, from postcodes.io). The owner picks or types one (looked up here too), and then picks from the
-Tube stations and bus stops near it. Positions and postcodes say where someone lives: none of them is logged.
+(/api/postcodes/near, from postcodes.io), or in the US the ZIP codes nearest it (services/us_zips.py). The owner picks
+or types one (looked up here too), and then picks from the Tube stations and bus stops near it, or New York's subway
+stations. Positions and postcodes say where someone lives: none of them is logged.
 """
 
 import math
@@ -11,8 +12,8 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 from flask import Blueprint, current_app, jsonify, request
 
 from broker.auth import require_paired_device_or_user
-from broker.clients import kartverket, postcodes_io
-from broker.services import stops
+from broker.clients import kartverket, postcodes_io, zippopotam
+from broker.services import stops, us_zips
 from broker.services.postcodes import normalize_postcode, postcode_country
 
 if TYPE_CHECKING:
@@ -34,10 +35,10 @@ MAX_POSTCODE_LENGTH = 10
 @bp.post("/api/postcodes/near")
 @require_paired_device_or_user
 def near_postcodes() -> ResponseReturnValue:
-    """Return the UK postcodes nearest the position sent, nearest first (the contract's NearbyPostcode each).
+    """Return the UK postcodes or US ZIP codes nearest the position sent, nearest first (NearbyPostcode each).
 
     The body is a NearPostcodesRequest: a position, as a phone's browser finds its own, and how sure it is. None
-    outside the UK. 400 for a body that isn't one, 502 if postcodes.io couldn't be asked.
+    outside the UK and the US. 400 for a body that isn't one, 502 if postcodes.io couldn't be asked.
     """
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or set(body) - {"latitude", "longitude", "accuracy"}:
@@ -53,11 +54,23 @@ def near_postcodes() -> ResponseReturnValue:
 
 
 def _postcodes_near(latitude: float, longitude: float, accuracy: float) -> list[dict[str, Any]]:
-    """Return the UK postcodes nearest a position as the contract's NearbyPostcode, nearest first.
+    """Return the UK postcodes or US ZIP codes nearest a position as the contract's NearbyPostcode, nearest first.
 
-    postcodes.io looks as far around the position as it is uncertain, within MIN_ and MAX_POSTCODE_RADIUS. Raises
+    In the US, the ZIP codes whose centres are nearest (us_zips, local). Anywhere else postcodes.io looks as far around
+    the position as it is uncertain, within MIN_ and MAX_POSTCODE_RADIUS. Raises
     postcodes_io.PostcodesUnavailableError if it couldn't be asked.
     """
+    if zips := us_zips.nearest(latitude, longitude, NEARBY_POSTCODES):
+        return [
+            {
+                "postcode": found.zip_code,
+                "latitude": found.latitude,
+                "longitude": found.longitude,
+                "distance": round(found.distance),
+                "country": "US",
+            }
+            for found in zips
+        ]
     radius = round(min(max(accuracy, MIN_POSTCODE_RADIUS), MAX_POSTCODE_RADIUS))
     nearby = postcodes_io.nearest(latitude, longitude, radius, NEARBY_POSTCODES)
     return [
@@ -75,7 +88,7 @@ def _postcodes_near(latitude: float, longitude: float, accuracy: float) -> list[
 @bp.get("/api/postcodes/lookup")
 @require_paired_device_or_user
 def lookup_postcode() -> ResponseReturnValue:  # noqa: PLR0911 -- an answer per way it can end
-    """Return where the UK or Norwegian ?postcode= is (the contract's Postcode).
+    """Return where the UK or Norwegian ?postcode=, or the US ZIP code, is (the contract's Postcode).
 
     400 for one that's neither, 404 for one that doesn't exist (or has no position), 502 if its source couldn't be
     asked.
@@ -83,7 +96,9 @@ def lookup_postcode() -> ResponseReturnValue:  # noqa: PLR0911 -- an answer per 
     typed = request.args.get("postcode", "")
     postcode = normalize_postcode(typed) if len(typed) <= MAX_POSTCODE_LENGTH else None
     if not postcode:
-        return jsonify(error="send a UK or Norwegian postcode"), 400
+        return jsonify(error="send a UK or Norwegian postcode, or a US ZIP code"), 400
+    if postcode_country(postcode) == "US":
+        return _lookup_zip(postcode)
     if postcode_country(postcode) == "NO":
         try:
             found = kartverket.postcode_position(postcode)
@@ -115,12 +130,30 @@ def lookup_postcode() -> ResponseReturnValue:  # noqa: PLR0911 -- an answer per 
     )
 
 
+def _lookup_zip(zip_code: str) -> ResponseReturnValue:
+    """Return where a US ZIP code is (Zippopotam.us), with its county (the Census's); 404 or 502 as lookup_postcode."""
+    try:
+        found = zippopotam.lookup(zip_code)
+    except zippopotam.ZipLookupUnavailableError:
+        return jsonify(error="couldn't look the ZIP code up"), 502
+    if found is None:
+        return jsonify(error="no such ZIP code"), 404
+    return jsonify(
+        postcode=zip_code,
+        latitude=found["latitude"],
+        longitude=found["longitude"],
+        country="United States",
+        region=None,
+        admin_district=us_zips.county(zip_code),
+    )
+
+
 @bp.get("/api/stops/near")
 @require_paired_device_or_user
 def stops_near() -> ResponseReturnValue:
-    """Return the Tube stations and bus stops near ?latitude=&longitude=, nearest first (NearbyStopResult each).
+    """Return the stops near ?latitude=&longitude=, nearest first (NearbyStopResult each): London's or New York's.
 
-    [] outside TfL's area; 400 for a position that isn't one, 502 with none if TfL couldn't be asked.
+    [] outside TfL's area and New York; 400 for a position that isn't one, 502 with none if TfL couldn't be asked.
     """
     try:
         position = _position(float(request.args.get("latitude", "")), float(request.args.get("longitude", "")))
