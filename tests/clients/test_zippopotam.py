@@ -35,6 +35,15 @@ def test_a_zip_code_is_where_its_first_place_is():
 
 
 @responses.activate
+@pytest.mark.parametrize("zip_code", ["1003", "10036/../x", "1003a", "10036\n"])
+def test_what_isnt_five_digits_is_never_asked_about(zip_code):
+    with pytest.raises(ValueError, match="five-digit"):
+        lookup(zip_code)
+
+    assert len(responses.calls) == 0
+
+
+@responses.activate
 @pytest.mark.parametrize("answer", [{"status": 404, "json": {}}, {"json": {**TIMES_SQUARE, "places": []}}])
 def test_a_zip_code_zippopotam_doesnt_know_is_none(answer):
     responses.get(LOOKUP_URL.format(zip="00000"), **answer)
