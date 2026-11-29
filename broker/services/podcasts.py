@@ -190,7 +190,8 @@ def favourite_podcasts(answer: object) -> list[str]:
     """Return the ids of the podcasts among the owner's NRK favourites, in NRK's order (programmes and series left out).
 
     An entry's kind is its `favouriteContentType` (or `type`), else its link's (/favourites/<kind>/<id>); its id is
-    its `id` (or `seriesId`, `podcastId`), else the link's last part.
+    its `favouriteContentId` (or `seriesId`, `podcastId`), else its `podcasts` link's last part, else its own link's.
+    Never its `id`: that's NRK's id for the favourite (32 hex digits), which the catalogue doesn't know.
     """
     items = _items(answer, "favourites", "items")
     if items is None:
@@ -203,7 +204,9 @@ def favourite_podcasts(answer: object) -> list[str]:
         href = _link(item, "self") or ""
         linked = re.search(r"/favourites/([a-z]+)/([^/?#]+)", href)
         kind = item.get("favouriteContentType") or item.get("type") or (linked.group(1) if linked else None)
-        ids = [item.get(key) for key in ("seriesId", "podcastId", "id")] + [linked.group(2) if linked else None]
+        catalogue = re.search(r"/catalog/podcast/([^/?#]+)", _link(item, "podcasts") or "")
+        ids = [item.get(key) for key in ("favouriteContentId", "seriesId", "podcastId")]
+        ids += [catalogue.group(1) if catalogue else None, linked.group(2) if linked else None]
         podcast_id = next((value for value in ids if isinstance(value, str) and PODCAST_ID.match(value)), None)
         if not isinstance(kind, str) or podcast_id is None:
             logger.warning("An NRK favourite this can't read: %s", _shape(item))

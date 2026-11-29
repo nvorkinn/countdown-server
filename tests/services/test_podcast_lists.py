@@ -59,9 +59,19 @@ def test_keeps_only_the_podcasts_among_the_favourites():
 
 
 def test_reads_a_favourite_by_its_own_fields_too():
-    answer = [{"type": "podcast", "id": "abels_taarn"}, {"type": "podcast", "seriesId": "dagsnytt_atten"}]
+    answer = [
+        {"type": "podcast", "podcastId": "abels_taarn"},
+        {"type": "podcast", "seriesId": "dagsnytt_atten"},
+        {"type": "podcast", "_links": {"podcasts": {"href": "/radio/catalog/podcast/urix"}}},
+    ]
 
-    assert podcasts.favourite_podcasts(answer) == ["abels_taarn", "dagsnytt_atten"]
+    assert podcasts.favourite_podcasts(answer) == ["abels_taarn", "dagsnytt_atten", "urix"]
+
+
+def test_a_favourites_own_id_is_never_taken_for_the_shows():
+    answer = [{"favouriteContentType": "podcast", "id": "a7d81f683cac07298dac2d189409e15f"}]
+
+    assert podcasts.favourite_podcasts(answer) == []
 
 
 def test_logs_a_favourite_it_cant_read_by_its_fields_only(caplog):
