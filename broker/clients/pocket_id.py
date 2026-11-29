@@ -20,6 +20,7 @@ The API key is a server secret: it is only ever sent to Pocket ID, and never log
 
 import hashlib
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -43,6 +44,8 @@ MAX_USERNAME = 50
 # How long groups_of() trusts what Pocket ID last said of a user's groups, and how soon it asks again after failing.
 GROUPS_TTL_S = 10 * 60
 GROUPS_RETRY_S = 60
+# A Pocket ID user id: a UUID (users.id), and the OIDC `sub` the login passes on.
+USER_ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
 class PocketIdError(Exception):
@@ -212,9 +215,12 @@ def _read_groups(user_id: str) -> frozenset[str]:
     if not (base_url and api_key):
         msg = "Pocket ID isn't configured"
         raise PocketIdNotConfiguredError(msg)
+    if not USER_ID.fullmatch(user_id):
+        # Pocket ID's ids are UUIDs, so anything else is no user of its: in no groups, and nothing goes in the URL.
+        return frozenset()
     try:
         response = requests.get(
-            f"{base_url}/api/users/{quote(user_id, safe='')}",
+            f"{base_url}/api/users/{user_id}",
             headers={"X-API-Key": api_key, "Accept": "application/json"},
             timeout=TIMEOUT,
             allow_redirects=False,

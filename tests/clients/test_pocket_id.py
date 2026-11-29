@@ -56,11 +56,12 @@ def test_a_user_pocket_id_doesnt_have_is_in_no_groups(configured):
         assert pocket_id.groups_of(USER_ID) == frozenset()
 
 
-def test_the_id_cant_change_the_path(configured):
-    with patch("broker.clients.pocket_id.requests.get", return_value=_user()) as get:
-        pocket_id.groups_of("../user-groups")
+@pytest.mark.parametrize("user_id", ["../user-groups", f"{USER_ID}/x", f"{USER_ID}?a=b", "", "user-1"])
+def test_an_id_that_isnt_pocket_ids_is_in_no_groups_and_asks_no_one(configured, user_id):
+    with patch("broker.clients.pocket_id.requests.get", return_value=_user("podcasts")) as get:
+        assert pocket_id.groups_of(user_id) == frozenset()
 
-    assert get.call_args.args == ("https://id.example.com/api/users/..%2Fuser-groups",)
+    get.assert_not_called()
 
 
 def test_the_answer_is_kept_for_ten_minutes(configured, clock):
@@ -79,7 +80,7 @@ def test_the_answer_is_kept_for_ten_minutes(configured, clock):
 def test_each_user_is_asked_for_on_their_own(configured):
     with patch("broker.clients.pocket_id.requests.get", side_effect=[_user("podcasts"), _user()]) as get:
         assert pocket_id.groups_of(USER_ID) == {"podcasts"}
-        assert pocket_id.groups_of("another-user") == frozenset()
+        assert pocket_id.groups_of("0e9a3c1d-2b4f-4c6e-8a1b-3d5f7a9c1e2b") == frozenset()
 
     assert get.call_count == 2
 
