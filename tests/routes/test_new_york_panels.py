@@ -1,16 +1,20 @@
 """A New York device's notices (GET /api/devices/notices): NWS alerts at its ZIP code, MTA alerts about its stations.
 
 device_notices_new_york.json is what getNotices answers a Manhattan touchscreen: the National Weather Service's alerts
-stored for 10036, and the MTA's subway alerts narrowed to those about its station (Times Sq-42 St) or the lines that
-stop there, which the broker knows from the subway's static GTFS (tests/new_york.py's stations).
+stored for 10036, and the MTA's subway alerts narrowed to those in force about its station (Times Sq-42 St) or the
+whole of a line that stops there, which the broker knows from the subway's static GTFS (tests/new_york.py's stations).
+The server's clock is the fixtures' time, mta_alerts.json's fetched_at; which alerts are kept is in
+tests/services/test_mta_alerts.py.
 """
 
 import json
+from datetime import datetime
 
 import pytest
 from countdown_api import fixtures
 from countdown_api.models import DeviceNotices
 
+from broker.services import panels
 from tests import new_york
 from tests.routes.test_touchscreen_panels import PANELS, _stored
 from tests.routes.test_touchscreens import _auth, _paired
@@ -21,8 +25,9 @@ MTA_ALERTS = fixtures.load("mta_alerts.json")
 
 
 @pytest.fixture
-def device(app, client):
-    """Return a paired touchscreen's id."""
+def device(app, client, monkeypatch):
+    """Return a paired touchscreen's id, at the time the fixtures' MTA alerts were fetched."""
+    monkeypatch.setattr(panels, "clock", lambda: datetime.fromisoformat(MTA_ALERTS["value"]["fetched_at"]))
     return _paired(app, client)
 
 
@@ -78,3 +83,13 @@ def test_a_london_device_reads_no_new_york_alerts(app, client, device, tmp_path)
 
     assert notices.get("nws") is None
     assert notices.get("mta_alerts") is None
+
+
+def test_the_mta_alerts_not_in_force_are_left_out(app, client, device, tmp_path, monkeypatch):
+    # A week on, the 1, 2 and 3's delays are still on (no end) but the elevator at 127N is back.
+    _manhattan(app, tmp_path, device)
+    monkeypatch.setattr(panels, "clock", lambda: datetime.fromisoformat("2026-12-08T17:00:00Z"))
+
+    notices = client.get("/api/devices/notices", headers=_auth()).get_json()
+
+    assert [alert["id"] for alert in notices["mta_alerts"]["alerts"]] == ["lmm:alert:449781"]
