@@ -220,7 +220,7 @@ def subway_from_gtfs(archive: zipfile.ZipFile) -> tuple[list[tuple[str, ...]], l
         route = route_of.get(stop_time["trip_id"])
         if route is not None and station in served:
             served[station].add(route)
-    station_rows = [
+    station_rows: list[tuple[str, ...]] = [
         (
             station_id,
             stop["stop_name"],
@@ -230,7 +230,7 @@ def subway_from_gtfs(archive: zipfile.ZipFile) -> tuple[list[tuple[str, ...]], l
         )
         for station_id, stop in stations.items()
     ]
-    route_rows = [
+    route_rows: list[tuple[str, ...]] = [
         (
             route["route_id"],
             route.get("route_short_name") or route["route_id"],

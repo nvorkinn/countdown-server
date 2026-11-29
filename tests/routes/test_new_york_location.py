@@ -16,12 +16,21 @@ from broker.models import DeviceConfig
 from broker.services import renderer_config
 from tests import new_york
 from tests.routes.test_touchscreen_setup_location import _html, _url
-from tests.routes.test_touchscreen_setup_location import at_location as at_location  # noqa: F401 -- the fixture
+from tests.routes.test_touchscreen_setup_status import _following, _key_saved, _report
 
 TIMES_SQUARE_ZIP = {
     "post code": "10036",
     "places": [{"place name": "New York City", "latitude": "40.7597", "longitude": "-73.9918", "state": "New York"}],
 }
+
+
+@pytest.fixture
+def at_location(app, client, anonymous_client):
+    """Return the id of a touchscreen whose setup is at the location step, with the client its owner's phone."""
+    device_id = _following(app, client)
+    _key_saved(client, anonymous_client, device_id)
+    assert _report(client, {"soloist_signed_in": True}).step == "location"
+    return device_id
 
 
 @pytest.fixture

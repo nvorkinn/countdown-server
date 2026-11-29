@@ -4,7 +4,10 @@ For the tests of the US ZIP codes (services/us_zips.py) and the subway's station
 files in a directory, which a test makes the app's GEODATA_DIR.
 """
 
-from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # ZIP code, latitude, longitude, county: Times Square's, Midtown's and one in Brooklyn.
 ZCTAS = [

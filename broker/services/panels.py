@@ -99,8 +99,8 @@ def notices(store: Redis, device_id: str) -> dict[str, Any]:
     for one with parcels switched on, its parcels, as the parcel provider stored them (already narrowed to those its
     settings show). Its Entur stops' situations (Entur's disruption messages on each stop and the lines serving it)
     come whatever its postcode, as its TfL stops' do. Only for a US ZIP code, the National Weather Service's alerts at
-    its place; and for a device with MTA stops, whatever its postcode, the MTA's subway alerts about its stations and the
-    lines that stop there (stored for the whole subway, narrowed here).
+    its place; and for a device with MTA stops, whatever its postcode, the MTA's subway alerts about its stations and
+    the lines that stop there (stored for the whole subway, narrowed here).
     """
     settings = config(store, device_id)
     board = settings.notice_board
@@ -204,7 +204,7 @@ def _about_stations(alerts: dict[str, Any] | None, stop_ids: list[str]) -> dict[
 
 
 def _station_of(stop_id: str) -> str:
-    """Return the station a GTFS stop id is of: a platform's (127N, 127S) is its station's (127), a station's its own."""
+    """Return the station a GTFS stop id is of: a platform's (127N, 127S) is its station's (127), a station's itself."""
     return stop_id[:-1] if stop_id[-1:] in {"N", "S"} and stop_id[:-1] else stop_id
 
 
