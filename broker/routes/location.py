@@ -3,7 +3,8 @@
 The step runs on the owner's phone: the phone says where it is itself, and is answered the UK postcodes nearest that
 (/api/postcodes/near, from postcodes.io), or in the US the ZIP code it is in and then those nearest it
 (services/us_zips.py). The owner picks or types one (looked up here too), and then picks from the Tube stations and
-bus stops near it, or New York's subway stations. Positions and postcodes say where someone lives: none of them is logged.
+bus stops near it, or New York's subway stations. Positions and postcodes say where someone lives: none of them is
+logged.
 """
 
 import math
