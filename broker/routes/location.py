@@ -1,9 +1,9 @@
 """Where a kiosk is, for its setup's location step: the postcodes near a position, a postcode's place, its stops.
 
 The step runs on the owner's phone: the phone says where it is itself, and is answered the UK postcodes nearest that
-(/api/postcodes/near, from postcodes.io), or in the US the ZIP codes nearest it (services/us_zips.py). The owner picks
-or types one (looked up here too), and then picks from the Tube stations and bus stops near it, or New York's subway
-stations. Positions and postcodes say where someone lives: none of them is logged.
+(/api/postcodes/near, from postcodes.io), or in the US the ZIP code it is in and then those nearest it
+(services/us_zips.py). The owner picks or types one (looked up here too), and then picks from the Tube stations and
+bus stops near it, or New York's subway stations. Positions and postcodes say where someone lives: none of them is logged.
 """
 
 import math
@@ -37,6 +37,9 @@ MAX_POSTCODE_LENGTH = 10
 def near_postcodes() -> ResponseReturnValue:
     """Return the UK postcodes or US ZIP codes nearest the position sent, nearest first (NearbyPostcode each).
 
+    In the US the ZIP code the position is in comes first, even when another's centre is nearer: it is the nearest as
+    an area (it is where the position is), and the setup's best guess.
+
     The body is a NearPostcodesRequest: a position, as a phone's browser finds its own, and how sure it is. None
     outside the UK and the US. 400 for a body that isn't one, 502 if postcodes.io couldn't be asked.
     """
@@ -54,13 +57,14 @@ def near_postcodes() -> ResponseReturnValue:
 
 
 def _postcodes_near(latitude: float, longitude: float, accuracy: float) -> list[dict[str, Any]]:
-    """Return the UK postcodes or US ZIP codes nearest a position as the contract's NearbyPostcode, nearest first.
+    """Return the UK postcodes or US ZIP codes nearest a position as the contract's NearbyPostcode, the best first.
 
-    In the US, the ZIP codes whose centres are nearest (us_zips, local). Anywhere else postcodes.io looks as far around
-    the position as it is uncertain, within MIN_ and MAX_POSTCODE_RADIUS. Raises
-    postcodes_io.PostcodesUnavailableError if it couldn't be asked.
+    Both look as far around the position as it is uncertain, within MIN_ and MAX_POSTCODE_RADIUS. In the US, the ZIP
+    code the position is in first, then those whose centres are in that radius, or the nearest few (us_zips, local).
+    Anywhere else postcodes.io's. Raises postcodes_io.PostcodesUnavailableError if it couldn't be asked.
     """
-    if zips := us_zips.nearest(latitude, longitude, NEARBY_POSTCODES):
+    radius = round(min(max(accuracy, MIN_POSTCODE_RADIUS), MAX_POSTCODE_RADIUS))
+    if zips := us_zips.nearest(latitude, longitude, radius, NEARBY_POSTCODES):
         return [
             {
                 "postcode": found.zip_code,
@@ -71,7 +75,6 @@ def _postcodes_near(latitude: float, longitude: float, accuracy: float) -> list[
             }
             for found in zips
         ]
-    radius = round(min(max(accuracy, MIN_POSTCODE_RADIUS), MAX_POSTCODE_RADIUS))
     nearby = postcodes_io.nearest(latitude, longitude, radius, NEARBY_POSTCODES)
     return [
         {

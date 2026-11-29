@@ -73,22 +73,46 @@ def test_a_zip_code_zippopotam_doesnt_know_is_a_404_and_one_it_cant_answer_a_502
     assert "10036" not in caplog.text
 
 
-@responses.activate
-def test_the_zip_codes_near_a_position_in_new_york_are_the_nearest_centres(device):
-    latitude, longitude = new_york.TIMES_SQUARE
-
-    response = device.post("/api/postcodes/near", json={"latitude": latitude, "longitude": longitude, "accuracy": 30})
-
+def _near(device, position: tuple[float, float], accuracy: float) -> list[dict]:
+    body = {"latitude": position[0], "longitude": position[1], "accuracy": accuracy}
+    response = device.post("/api/postcodes/near", json=body)
     assert response.status_code == 200
-    found = response.get_json()
-    assert [(postcode["postcode"], postcode["country"]) for postcode in found] == [
-        ("10018", "US"),
-        ("10036", "US"),
-        ("11201", "US"),
+    return response.get_json()
+
+
+@responses.activate
+def test_a_phone_in_times_square_is_offered_10036_first_and_no_office_buildings(device):
+    found = _near(device, new_york.TIMES_SQUARE_PHONE, 2000)
+
+    # What dev offered before: 10020, 10110, 10036, 10112, 10111, 10018, 10173, 10103, 10165, 10169.
+    assert [(postcode["postcode"], postcode["distance"]) for postcode in found] == [
+        ("10036", 480),
+        ("10020", 451),
+        ("10018", 646),
+        ("10019", 895),
+        ("10119", 983),
     ]
-    assert found[0]["distance"] == 473
+    assert {postcode["country"] for postcode in found} == {"US"}
     assert all(NearbyPostcode.model_validate(postcode) for postcode in found)
     assert len(responses.calls) == 0  # nothing asked of postcodes.io
+
+
+@responses.activate
+def test_a_surer_phone_is_offered_fewer_zip_codes(device):
+    sure = _near(device, new_york.TIMES_SQUARE_PHONE, 150)
+    unsure = _near(device, new_york.TIMES_SQUARE_PHONE, 2000)
+
+    assert [postcode["postcode"] for postcode in sure] == ["10036", "10020", "10018"]
+    assert len(unsure) > len(sure)
+    assert [postcode["postcode"] for postcode in unsure][: len(sure)] == [postcode["postcode"] for postcode in sure]
+
+
+@responses.activate
+def test_a_position_outside_the_us_is_still_postcodes_ios_to_answer(device):
+    responses.get("https://api.postcodes.io/postcodes", json={"status": 200, "result": None})
+
+    assert _near(device, (51.5, -0.1), 640.4) == []
+    assert "radius=640" in str(responses.calls[0].request.url)
 
 
 @responses.activate

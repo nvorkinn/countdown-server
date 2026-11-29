@@ -201,8 +201,8 @@ with a verifier that never leaves it. A touchscreen that never reports is set up
 
 Where the touchscreen is, its owner says on the phone at that setup's location step (`broker/routes/setup_location.py`,
 `/device/<id>/setup/location`): "Use my location" asks the phone's browser where it is and posts that, and the page
-lists the UK postcodes nearest, or in the US the ZIP codes nearest (`POST /api/postcodes/near` answers the same to a
-device); or they type a UK or Norwegian postcode, or a US ZIP code. They then tick the Tube stations and bus stops near
+lists the UK postcodes nearest, or in the US the ZIP code it is in and then the nearest, never an office building's
+(`POST /api/postcodes/near` answers the same to a device; how many depends on how sure the phone is); or they type a UK or Norwegian postcode, or a US ZIP code. They then tick the Tube stations and bus stops near
 it, or in New York its subway stations. The save sets the
 touchscreen's notice board (the postcode), its weather (the town at the postcode's position) and its arrivals (the stops
 ticked), and ends the step; "Skip for now" ends it with nothing saved. A position is posted, never part of an address,
@@ -243,7 +243,8 @@ secret; a replacement screen can't yet join an existing device, so it registers 
 Until a weather place is picked, the page suggests the biggest town near the visitor's IP, looked up locally in DB-IP's
 [IP to City Lite](https://db-ip.com/db/download/ip-to-city-lite) and [GeoNames](https://www.geonames.org) (both CC BY
 4.0), which `scripts/fetch_geodata.py` downloads into the image when it's built. It also downloads the US Census's ZIP
-Code Tabulation Areas (the ZIP codes near a phone in the US, and each one's county) and MTA's static subway GTFS (New
+Code Tabulation Areas and their boundaries (the ZIP code a phone in the US is in and those near it, and each one's
+county) and MTA's static subway GTFS (New
 York's stations and their lines, for the stop search and a setup's stops).
 
 When a device changes hands (`unpair`, `forget`, or paired by someone else) or an account is removed from its settings,
