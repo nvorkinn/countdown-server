@@ -169,6 +169,15 @@ def current_username() -> str | None:
     return request.headers.get(current_app.config["USERNAME_HEADER"], "").strip() or None
 
 
+def current_groups() -> frozenset[str]:
+    """Return the names of the signed-in user's Pocket ID groups, from the login proxy's header (comma-separated).
+
+    Tinyauth reads them from the login's `groups` claim, so they are as they were when the person last signed in.
+    """
+    header = request.headers.get(current_app.config["GROUPS_HEADER"], "")
+    return frozenset(name for part in header.split(",") if (name := part.strip()))
+
+
 def user_devices() -> list[Device]:
     """Return the devices the signed-in user is paired with, the one paired most recently first."""
     user = current_user()

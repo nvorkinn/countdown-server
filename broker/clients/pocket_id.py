@@ -5,6 +5,9 @@ Endpoints, checked against Pocket ID's source (v2.x, backend/internal):
   409 (code `already_in_use`, detail property email/username) when the email or username is taken.
 - POST /api/users/:id/one-time-access-token  {ttl: "10m"}  -> 201 {token}.
 - DELETE /api/users/:id, to take back an account whose sign-up didn't finish.
+- GET /api/users/:id  -> 200 {id, ..., userGroups: [{id, name, friendlyName, ...}]} (dto.UserDto, its groups as
+  dto.UserGroupMinimalDto); 404 for no such user. groups_of() reads the groups' `name`s, the same names the login's
+  `groups` claim (and so Tinyauth's Remote-Groups header) carries.
 The API key goes in the `X-API-Key` header. The account setup page is `<POCKET_ID_URL>/lc/<token>?redirect=<url>`, which
 signs the person in with the token, asks them to add a passkey, and then sends them on to `redirect`.
 
@@ -17,11 +20,15 @@ The API key is a server secret: it is only ever sent to Pocket ID, and never log
 
 import hashlib
 import logging
+import threading
+import time
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import requests
+from flask import current_app
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,6 +40,9 @@ TIMEOUT = (3.05, 10)  # connect, read: a sign-up page mustn't hang on Pocket ID
 TOKEN_TTL = "10m"  # noqa: S105 -- a duration, not a password
 # Pocket ID's own limit on a username.
 MAX_USERNAME = 50
+# How long groups_of() trusts what Pocket ID last said of a user's groups, and how soon it asks again after failing.
+GROUPS_TTL_S = 10 * 60
+GROUPS_RETRY_S = 60
 
 
 class PocketIdError(Exception):
@@ -150,3 +160,79 @@ class PocketIdClient:
     @staticmethod
     def _unexpected(action: str, response: requests.Response) -> PocketIdError:
         return PocketIdError(f"Pocket ID {action}: HTTP {response.status_code}")
+
+
+@dataclass(frozen=True)
+class _KnownGroups:
+    """What groups_of() knows of a user: their groups as Pocket ID last said (None if it never has), and when to ask."""
+
+    names: frozenset[str] | None
+    ask_after: float
+
+
+_known_groups: dict[str, _KnownGroups] = {}
+_known_groups_lock = threading.Lock()
+
+
+def groups_of(user_id: str) -> frozenset[str]:
+    """Return the names of the Pocket ID groups the user is in, for a caller with no login to read them from (a device).
+
+    Asked of Pocket ID's admin API (GET /api/users/:id) at most every GROUPS_TTL_S per user, in this process. When
+    Pocket ID fails (or isn't configured), the last answer is kept and asked for again after GROUPS_RETRY_S; with no
+    answer yet the user is in no groups, so whatever a group opens stays shut until Pocket ID answers. Never raises.
+    """
+    now = time.monotonic()
+    with _known_groups_lock:
+        known = _known_groups.get(user_id)
+    if known is not None and now < known.ask_after:
+        return known.names or frozenset()
+    try:
+        names = _read_groups(user_id)
+    except PocketIdError as error:
+        logger.warning("Couldn't read a user's Pocket ID groups, keeping the last known: %s", error)
+        last = known.names if known is not None else None
+        with _known_groups_lock:
+            _known_groups[user_id] = _KnownGroups(last, now + GROUPS_RETRY_S)
+        return last or frozenset()
+    with _known_groups_lock:
+        _known_groups[user_id] = _KnownGroups(names, now + GROUPS_TTL_S)
+    return names
+
+
+def forget_groups() -> None:
+    """Forget what groups_of() knows, so it asks Pocket ID again for everyone."""
+    with _known_groups_lock:
+        _known_groups.clear()
+
+
+def _read_groups(user_id: str) -> frozenset[str]:
+    """Return the names of the user's groups, as Pocket ID says now; raise PocketIdError if it can't say."""
+    base_url = current_app.config["POCKET_ID_URL"]
+    api_key = current_app.config["POCKET_ID_API_KEY"]
+    if not (base_url and api_key):
+        msg = "Pocket ID isn't configured"
+        raise PocketIdNotConfiguredError(msg)
+    try:
+        response = requests.get(
+            f"{base_url}/api/users/{quote(user_id, safe='')}",
+            headers={"X-API-Key": api_key, "Accept": "application/json"},
+            timeout=TIMEOUT,
+            allow_redirects=False,
+        )
+    except requests.RequestException as error:
+        # The type only, as in PocketIdClient._request: the text can quote the URL.
+        msg = f"Pocket ID GET /api/users/:id: {type(error).__name__}"
+        raise PocketIdError(msg) from None
+    if response.status_code == HTTPStatus.NOT_FOUND:
+        # No such user (deleted since): in no groups, which is an answer, not a failure.
+        return frozenset()
+    if response.status_code != HTTPStatus.OK:
+        msg = "read user"
+        raise PocketIdClient._unexpected(msg, response)  # noqa: SLF001 -- this module's own helper
+    groups = PocketIdClient._json(response).get("userGroups")  # noqa: SLF001 -- this module's own helper
+    if not isinstance(groups, list):
+        msg = "Pocket ID read user: no userGroups in the answer"
+        raise PocketIdError(msg)
+    return frozenset(
+        name for group in groups if isinstance(group, dict) and isinstance(name := group.get("name"), str) and name
+    )

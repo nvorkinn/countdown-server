@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from cryptography.fernet import InvalidToken
 from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
-from broker.auth import require_paired_user, signed_in_user
+from broker.auth import current_groups, require_paired_user, signed_in_user
 from broker.clients import apple_music, nrk, spotify
 from broker.db import db
 from broker.models import GitHubToken, GlowmarktCredentials, ParcelKey, SpotifyToken
@@ -165,6 +165,8 @@ def _render_account() -> str:
         github_linked=db.session.get(GitHubToken, user_id) is not None,
         parcel_linked=parcel_key.has_key(db, user_id),
         parcel_status=_parcel_status(user_id),
+        # The Podcasts section only for a user who may use them.
+        podcasts_allowed=accounts.may_use_podcasts(user_id, current_groups()),
         nrk_linked=nrk_session.linked(user_id),
         glowmarkt={
             "username": creds.username if creds else "",
@@ -256,9 +258,11 @@ def connect_nrk() -> ResponseReturnValue:
     """Show the NRK link, and keep the radio.nrk.no session cookies posted once NRK takes it (connectNrkPage).
 
     The cookies are kept encrypted and never logged. A post comes back here saying how it went (`linked=1`, or `error=`
-    refused, unreachable or empty).
+    refused, unreachable or empty). A user who may not use Podcasts (accounts.may_use_podcasts) gets a 404.
     """
     user_id = signed_in_user()
+    if not accounts.may_use_podcasts(user_id, current_groups()):
+        return "Not found.", 404
     if request.method == "POST":
         cookie = _session_cookie(_pasted_or_uploaded())
         if not cookie:
