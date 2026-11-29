@@ -1,7 +1,8 @@
 """NRK faked for the provider's and the routes' tests: answers in psapi's shapes that make podcasts.json's example.
 
 The catalogue's are psapi.nrk.no's own shapes (checked against it); the userdata ones (favourites, progress) are the
-shapes the broker reads, which NRK doesn't publish. FakeNrk.install() puts it in place of broker.clients.nrk's calls.
+shapes the broker reads, which NRK doesn't publish (the favourites' checked against an account, 2026-11-29).
+FakeNrk.install() puts it in place of broker.clients.nrk's calls.
 """
 
 from typing import Any
@@ -77,9 +78,17 @@ def progresses(podcast_id: str) -> dict[str, Any]:
 
 FAVOURITES = {
     "favourites": [
+        # As NRK answers (2026-11-29), trimmed: `id` is NRK's for the favourite, not the show's.
         {
+            "_links": {
+                "self": {"href": f"/radio/userdata/{NRK_USER}/favourites/podcast/dagsnytt_atten"},
+                "podcasts": {"href": "/radio/catalog/podcast/dagsnytt_atten"},
+            },
+            "id": "a7d81f683cac07298dac2d189409e15f",
+            "favouriteId": "602eb70e-161b-462e-8662-084198aabd09",
+            "favouriteContentId": "dagsnytt_atten",
             "favouriteContentType": "podcast",
-            "_links": {"self": {"href": f"/radio/userdata/{NRK_USER}/favourites/podcast/dagsnytt_atten"}},
+            "favouriteSource": "manual",
         },
         # A radio series, not a podcast: left out.
         {
