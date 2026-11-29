@@ -81,7 +81,7 @@ def send_clip(device_id: str) -> ResponseReturnValue:  # noqa: PLR0911 -- an ans
         # check() has made kind a ClipKind.
         sent_to = clips.send(sender, recipient_ids, data, cast("ClipKind", kind), int(duration_ms))
     except clips.UnknownRecipientError as error:
-        return jsonify(error=str(error)), 400
+        return jsonify(error=f"not a tablet to send to: {', '.join(error.device_ids)}"), 400
     except MatrixError as error:
         current_app.logger.warning("Couldn't send a clip: %s", error)
         return jsonify(error="the clip couldn't be sent: try again"), 502

@@ -70,6 +70,12 @@ class ClipError(Exception):
 class UnknownRecipientError(ClipError):
     """A recipient that isn't another paired touchscreen."""
 
+    def __init__(self, device_ids: list[str]) -> None:
+        """Name the ids the request gave that aren't another paired touchscreen."""
+        super().__init__(f"not a tablet to send to: {', '.join(device_ids)}")
+        # The ids the request named that aren't one, for the route's answer (not the exception's text).
+        self.device_ids = device_ids
+
 
 def enabled() -> bool:
     """Whether clips are on: the broker has the appservice's token."""
@@ -146,8 +152,7 @@ def send(sender: Device, recipient_ids: Sequence[str], data: bytes, kind: ClipKi
     """
     allowed = {device.device_id: device for device in recipients(sender.device_id)}
     if unknown := [device_id for device_id in recipient_ids if device_id not in allowed]:
-        msg = f"not a tablet to send to: {', '.join(unknown)}"
-        raise UnknownRecipientError(msg)
+        raise UnknownRecipientError(unknown)
 
     client = matrix()
     sender_user = _kiosk(client, sender)
