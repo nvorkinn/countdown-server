@@ -116,6 +116,60 @@ five are a `409` for a device that isn't a paired touchscreen. A touchscreen tha
 its keys. A key the touchscreen was already sent it still has: its person revokes it in their Spotify for Developers
 dashboard.
 
+**Tablet clips.** A touchscreen records a voice or video clip (WebM, at most 60 s and 20 MB) and sends it to any other
+paired touchscreen on the server, which finds it in its inbox for 7 days (`broker/services/clips.py`). The clips go
+through Matrix: the broker is an application service on the homeserver (Continuwuity, `MATRIX_URL`), which acts as
+each touchscreen's own Matrix user, `@kiosk-<device id>:<MATRIX_SERVER_NAME>`, made the first time it sends or is sent
+one and named as the touchscreen is. Each pair has one unencrypted private room, made by whichever sends first; a clip
+is uploaded once and sent as an `m.audio` (a voice message) or `m.video` message into the room of each recipient. The
+broker keeps its own index of them (`clips`), so the inbox never asks Matrix, and the touchscreen never holds a Matrix
+credential: it calls these with its own secret.
+
+- **`GET /api/devices/clips/recipients`** (`ClipRecipients`): every other paired touchscreen, by name.
+- **`POST /api/devices/clips`**, a multipart form (`file`, `kind` `audio` or `video`, `duration_ms`, a `recipients`
+  part each): `201` `ClipSent`, once every recipient has it; `400` for a form it can't send (a file that isn't WebM,
+  a recipient that isn't on the list), `413` over 20,000,000 bytes, `502` when Matrix fails, which sends it to no one.
+- **`GET /api/devices/clips`** (`ClipInbox`): the clips sent to it, newest first, until they expire or it deletes them.
+- **`GET /api/devices/clips/{id}/media`**: the clip's file (`audio/webm` or `video/webm`, `no-store`), streamed from
+  the homeserver; the touchscreen fetches it into a Blob, as a `<video>` can't send its secret.
+- **`POST /api/devices/clips/{id}/heard`** (`204`), and **`DELETE /api/devices/clips/{id}`** (`204`, for any id).
+
+All six are a `409` for a device that isn't a paired touchscreen, and a `503` while clips are off (no
+`MATRIX_AS_TOKEN`, as in prod, which can't reach the homeserver). Every quarter of an hour each broker process
+(`gunicorn.conf.py`, `clips.start_purge`) cleans up after the clips that have expired or been deleted: it redacts each
+one's message, has the homeserver delete the file once no inbox has it, and drops the rows. No client API deletes
+media, so the bot (`@clips-bot`, the registration's sender) sends `!admin media delete-list` into the admin room
+(`#admins:<server name>`) with the files' URIs, which takes it being a homeserver admin; until it is, the expired
+clips' rows and files wait.
+
+To set it up on a homeserver (dev's, on the home server's `edge` network):
+
+1. Make two random tokens (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) and save them in
+   Vaultwarden's `countdown-server/dev` collection as the login items `MATRIX_AS_TOKEN` and `MATRIX_HS_TOKEN`
+   (`broker.env` in `secrets-map.json`).
+2. As a homeserver admin, send this in the admin room (`#admins:vorkinn.org`), the tokens filled in:
+
+   ````
+   !admin appservices register
+   ```yaml
+   id: countdown-clips
+   url: null
+   as_token: <MATRIX_AS_TOKEN>
+   hs_token: <MATRIX_HS_TOKEN>
+   sender_localpart: clips-bot
+   rate_limited: false
+   namespaces:
+     users:
+       - exclusive: true
+         regex: "@kiosk-.*:vorkinn\\.org"
+     aliases: []
+     rooms: []
+   ```
+   ````
+
+3. Make the bot an admin, so it can delete the clips' files: `!admin users make-user-admin @clips-bot:vorkinn.org`.
+4. Deploy, so the broker has the tokens.
+
 **`GET /api/devices/account`** answers which services its owner's account has linked (`DeviceAccount`: `parcel`,
 `spotify` and `nrk`, each `{"linked": true|false}`), and never a login or key. The links are the account's, so they aren't in the
 config, whose `parcels.enabled` is off both while the screen's switch is off and while the account has no Parcel key:
