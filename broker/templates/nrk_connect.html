@@ -19,6 +19,7 @@
     .nrk-form .btn-save { width: 100%; margin-top: 12px; }
     .nrk-steps { margin: 0 0 18px; padding-left: 20px; font-size: 15px; line-height: 1.5; }
     .nrk-steps code { font-size: 14px; }
+    .nrk-form textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
     .nrk-more { margin-top: 26px; font-size: 13px; color: var(--text-muted); }
 </style>
 {% endblock %}
@@ -41,21 +42,24 @@
 {% elif error == 'unreachable' %}
 <p class="nrk-note problem" role="alert"><strong>NRK couldn't be reached.</strong> Try again in a minute.</p>
 {% elif error == 'empty' %}
-<p class="nrk-note problem" role="alert"><strong>Nothing pasted.</strong></p>
+<p class="nrk-note problem" role="alert"><strong>No radio.nrk.no cookies in that.</strong></p>
 {% elif nrk_linked %}
 <p class="nrk-note" role="status"><strong>Already connected.</strong> Paste another account's cookies to use another NRK account.</p>
 {% endif %}
 
 {% if not (just_linked and nrk_linked) %}
-<form class="nrk-form" method="POST" action="{{ url_for('account.connect_nrk') }}">
+<form class="nrk-form" method="POST" action="{{ url_for('account.connect_nrk') }}" enctype="multipart/form-data">
     <ol class="nrk-steps">
         <li>Sign in at <a href="https://radio.nrk.no" target="_blank" rel="noopener">radio.nrk.no</a>.</li>
-        <li>Open the browser's developer tools on the Network tab and reload the page.</li>
-        <li>Pick the first request (radio.nrk.no), and under Request Headers copy the whole value of <code>Cookie</code>.</li>
+        <li>Copy its cookies, in any shape: the <code>Cookie</code> request header from the developer tools' Network tab, the rows of its cookie table, or a cookie export (JSON or cookies.txt). Cookies for other NRK sites are fine; only radio.nrk.no's are kept.</li>
     </ol>
     <div class="form-group">
-        <label for="nrk_cookie">Cookie</label>
-        <input type="password" id="nrk_cookie" name="nrk_cookie" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+        <label for="nrk_cookie">Cookies</label>
+        <textarea id="nrk_cookie" name="nrk_cookie" rows="6" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    </div>
+    <div class="form-group">
+        <label for="nrk_file">Or a cookie export file</label>
+        <input type="file" id="nrk_file" name="nrk_file" accept=".json,.txt,application/json,text/plain">
     </div>
     <button type="submit" class="btn-save">Connect</button>
 </form>

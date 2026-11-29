@@ -161,3 +161,38 @@ def test_a_missing_show_is_not_found():
 
     with pytest.raises(nrk.NotFoundError):
         nrk.podcast("nope")
+
+
+RADIO = {"nrk.login": "1", "nrk.auth.v2": "s-1"}
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        "Cookie: nrk.login=1; nrk.auth.v2=s-1",
+        json.dumps(
+            [
+                {"name": "nrk.login", "value": "1", "domain": ".nrk.no"},
+                {"name": "nrk.auth.v2", "value": "s-1", "domain": "radio.nrk.no"},
+                {"name": "idp", "value": "x", "domain": "innlogging.nrk.no"},
+            ]
+        ),
+        json.dumps({"cookies": [{"name": "nrk.login", "value": "1"}, {"name": "nrk.auth.v2", "value": "s-1"}]}),
+        json.dumps(RADIO),
+        (
+            "# Netscape HTTP Cookie File\n"
+            ".nrk.no\tTRUE\t/\tTRUE\t0\tnrk.login\t1\n"
+            "#HttpOnly_radio.nrk.no\tFALSE\t/\tTRUE\t0\tnrk.auth.v2\ts-1\n"
+            "innlogging.nrk.no\tFALSE\t/\tTRUE\t0\tidp\tx\n"
+        ),
+        "Name\tValue\tDomain\nnrk.login\t1\t.nrk.no\nnrk.auth.v2\ts-1\tradio.nrk.no\nidp\tx\tinnlogging.nrk.no\n",
+        "nrk.login\t1\nnrk.auth.v2\ts-1",
+    ],
+)
+def test_pasted_cookies_are_read_in_any_shape_keeping_radio_nrk_nos(pasted):
+    assert nrk.read_pasted_cookies(pasted) == RADIO
+
+
+@pytest.mark.parametrize("pasted", ["", "[not json", "[1, 2]", "just-a-value"])
+def test_nothing_usable_reads_as_no_cookies(pasted):
+    assert nrk.read_pasted_cookies(pasted) == {}

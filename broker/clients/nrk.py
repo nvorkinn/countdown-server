@@ -14,6 +14,7 @@ Nothing here logs, and no error's message holds the cookie, token or anything NR
 status.
 """
 
+import json
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -101,6 +102,69 @@ def parse_cookies(header: str) -> dict[str, str]:
         name, sep, value = part.partition("=")
         if sep and name.strip() and value.strip():
             cookies[name.strip()] = value.strip()
+    return cookies
+
+
+def read_pasted_cookies(text: str) -> dict[str, str]:
+    """Return the radio.nrk.no cookies in `text`, by name, whatever shape a browser or an extension gave them in.
+
+    Takes a `Cookie` header, a JSON export (a list of {name, value, domain}, or {"cookies": [...]}, or {name: value}),
+    a Netscape cookies.txt, or rows copied from a browser's cookie table (name, value, domain, ...: tab-separated).
+    Cookies for another site (innlogging.nrk.no, say) are left out, since radio.nrk.no is never sent them.
+    """
+    text = text.strip()
+    if text[:1] in {"[", "{"}:
+        try:
+            return _json_cookies(json.loads(text))
+        except ValueError:
+            return {}
+    if "\t" in text:
+        return _table_cookies(text)
+    return parse_cookies(text)
+
+
+def _for_radio(domain: object) -> bool:
+    """Whether a browser sends radio.nrk.no a cookie set for `domain` (no domain: assume so)."""
+    if not isinstance(domain, str) or not domain.strip():
+        return True
+    host = domain.strip().lstrip(".").lower()
+    return host in {"radio.nrk.no", "nrk.no"}
+
+
+def _json_cookies(data: object) -> dict[str, str]:
+    if isinstance(data, dict) and isinstance(data.get("cookies"), list):
+        data = data["cookies"]
+    if isinstance(data, dict):
+        return {k: v for k, v in data.items() if isinstance(k, str) and k and isinstance(v, str) and v}
+    cookies: dict[str, str] = {}
+    for item in data if isinstance(data, list) else []:
+        if not isinstance(item, dict):
+            continue
+        name, value = item.get("name"), item.get("value")
+        if isinstance(name, str) and name and isinstance(value, str) and value and _for_radio(item.get("domain")):
+            cookies[name] = value
+    return cookies
+
+
+NETSCAPE_FIELDS = 7
+
+
+def _table_cookies(text: str) -> dict[str, str]:
+    cookies: dict[str, str] = {}
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.split("\t")]
+        if not line.strip() or (line.startswith("#") and not line.startswith("#HttpOnly_")):
+            continue
+        if len(cells) == NETSCAPE_FIELDS and cells[1].upper() in {"TRUE", "FALSE"}:
+            # Netscape: domain, subdomains, path, secure, expiry, name, value.
+            domain, name, value = cells[0].removeprefix("#HttpOnly_"), cells[5], cells[6]
+        elif len(cells) >= 2:  # noqa: PLR2004 -- a name and a value
+            # A cookie table's rows: name, value, then the domain if copied.
+            name, value, domain = cells[0], cells[1], cells[2] if len(cells) > 2 else ""  # noqa: PLR2004
+        else:
+            continue
+        if name and value and name.lower() != "name" and _for_radio(domain):
+            cookies[name] = value
     return cookies
 
 

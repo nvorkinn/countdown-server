@@ -4,6 +4,7 @@ getPodcasts answers the NRK provider's stored list (podcasts.json's value); getP
 ask NRK as they're asked, here faked (tests/fake_nrk.py), with the owner's NRK session.
 """
 
+import io
 import json
 
 import pytest
@@ -261,6 +262,28 @@ def test_a_pasted_cookie_nrk_takes_is_kept_as_nrks_session(app, client, monkeypa
     assert "token-1" not in stored
     assert device_id in app.extensions["redis"].sets["v1:sub:nrk"]
     assert "<strong>Connected.</strong>" in client.get(response.headers["Location"]).get_data(as_text=True)
+
+
+def test_an_uploaded_cookie_export_is_read_like_a_paste(app, client, monkeypatch):
+    _paired(app, client)
+    renewed = []
+    session = nrk.Session(cookie="c", access_token="token-1", expires_at=4_000_000_000, user_id="nrk-sub-1")
+
+    def renew(cookie):
+        renewed.append(cookie)
+        return session
+
+    monkeypatch.setattr(nrk, "renew", renew)
+    export = json.dumps([{"name": "nrk.auth.v2", "value": "s-0", "domain": "radio.nrk.no"}]).encode()
+
+    response = client.post(
+        "/account/nrk",
+        data={"nrk_cookie": "", "nrk_file": (io.BytesIO(export), "cookies.json")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.headers["Location"] == "/account/nrk?linked=1"
+    assert renewed == ["nrk.auth.v2=s-0"]
 
 
 @pytest.mark.parametrize(
