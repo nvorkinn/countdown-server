@@ -10,6 +10,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, redirect, render
 from redis import Redis, RedisError
 
 from broker.auth import (
+    current_groups,
     current_user,
     paired_device_id,
     require_paired_user,
@@ -55,6 +56,7 @@ from broker.models import (
 )
 from broker.routes.frames import NO_FRAME_RETRY_S
 from broker.services import (
+    accounts,
     assignments,
     background_places,
     config_sections,
@@ -118,7 +120,8 @@ def _subscriptions() -> dict[str, set[str]]:
 
     # The users with a Parcel API key: a screen showing parcels is polled only if its owner has one.
     parcel_owners = set(db.session.scalars(db.select(ParcelKey.user_id)))
-    nrk_owners = nrk_session.owners()
+    # Those with NRK linked who may use Podcasts (accounts.may_use_podcasts, which asks Pocket ID, cached).
+    nrk_owners = {owner for owner in nrk_session.owners() if accounts.may_use_podcasts(owner)}
     types = {row.device_id: row.type for row in db.session.execute(db.select(Device.device_id, Device.type))}
     owners: dict[str, str | None] = {
         row.device_id: row.owner for row in db.session.execute(db.select(Device.device_id, Device.owner))
@@ -953,7 +956,12 @@ def _render_device_config(device_id: str, errors: list[str] | None = None) -> st
         # A touchscreen's page saves a section at a time (config_sections.js), from the config as built and its version.
         sections_config=renderer_config.as_json(built) if built else None,
         config_version=config_sections.version_of(built) if built else None,
-        sections=PAGE_SECTIONS[device.type],
+        # Podcasts only for a user who may use them.
+        sections=[
+            section
+            for section in PAGE_SECTIONS[device.type]
+            if section != "podcasts" or accounts.may_use_podcasts(user_id, current_groups())
+        ],
         # A Norwegian notice board's household address, as saved (NoticeBoardAddress), or None.
         notice_address=household_address.stored(config),
         device_type=device.type,

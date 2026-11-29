@@ -23,6 +23,8 @@ def load(app: Flask) -> None:
     app.config["USER_HEADER"] = os.environ.get("AUTH_USER_HEADER", "Remote-Sub")
     # The header with the signed-in user's name, which is only shown.
     app.config["USERNAME_HEADER"] = os.environ.get("AUTH_USERNAME_HEADER", "Remote-Name")
+    # The header with the signed-in user's Pocket ID groups (their names, comma-separated), from the same proxy.
+    app.config["GROUPS_HEADER"] = os.environ.get("AUTH_GROUPS_HEADER", "Remote-Groups")
 
     # Pocket ID, the passkey login: the sign-up page (public) creates the new owner's account through its admin API.
     # Unset (the default) turns sign-up off; the key is a server secret, never sent to a device or logged.
@@ -30,6 +32,9 @@ def load(app: Flask) -> None:
     app.config["POCKET_ID_API_KEY"] = os.environ.get("POCKET_ID_API_KEY", "")
     # The id (not the name) of Pocket ID's `countdown` group, which new users join.
     app.config["POCKET_ID_COUNTDOWN_GROUP_ID"] = os.environ.get("POCKET_ID_COUNTDOWN_GROUP_ID", "")
+    # The name (not the id) of the Pocket ID group whose members may use Podcasts (NRK): the rest see no Podcasts tab,
+    # NRK link or podcast routes. Unset, everyone may.
+    app.config["PODCASTS_GROUP"] = os.environ.get("PODCASTS_GROUP", "").strip()
     # Where Pocket ID sends a new user after they've added a passkey: the settings site. Unset, the site the sign-up
     # page was served from.
     app.config["SITE_URL"] = os.environ.get("SITE_URL", "").rstrip("/")

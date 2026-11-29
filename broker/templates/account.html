@@ -33,7 +33,7 @@
 </form>
 <form id="githubDisconnectForm" method="POST" action="{{ url_for('account.github_disconnect') }}"></form>
 <form id="parcelDisconnectForm" method="POST" action="{{ url_for('account.parcel_disconnect') }}"></form>
-<form id="nrkDisconnectForm" method="POST" action="{{ url_for('account.nrk_disconnect') }}"></form>
+{% if podcasts_allowed %}<form id="nrkDisconnectForm" method="POST" action="{{ url_for('account.nrk_disconnect') }}"></form>{% endif %}
 
 <form class="settings" id="settingsForm" method="POST" action="{{ url_for('account.account') }}" autocomplete="off">
     <div class="integration-grid">
@@ -122,6 +122,7 @@
             </div>
         </section>
 
+        {% if podcasts_allowed %}
         <section class="section integration">
             <header class="card-header">
                 <h2 class="card-title">Podcasts</h2>
@@ -134,6 +135,7 @@
                 {% endif %}
             {% endcall %}
         </section>
+        {% endif %}
 
         <section class="section integration">
             <header class="card-header">

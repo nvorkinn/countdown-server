@@ -12,7 +12,7 @@ from countdown_api import fixtures
 from countdown_api import keys as store_keys
 from countdown_api.models import PodcastPlayback
 
-from broker.clients import nrk
+from broker.clients import nrk, pocket_id
 from broker.db import db
 from broker.models import Device, DeviceConfig, NrkSession
 from tests import fake_nrk
@@ -371,3 +371,68 @@ def test_the_search_says_when_nrk_fails(client, linked, fake):
     response = client.get("/podcasts/search?q=abels")
 
     assert (response.status_code, response.get_json()) == (502, [])
+
+
+# --- the podcasts group (PODCASTS_GROUP) ---------------------------------------------------------
+
+
+@pytest.fixture
+def podcasts_group(app, monkeypatch):
+    """Set PODCASTS_GROUP, with Pocket ID saying the owner is in the groups the test adds (none to start with)."""
+    app.config["PODCASTS_GROUP"] = "podcasts"
+    groups: set[str] = set()
+    monkeypatch.setattr(pocket_id, "groups_of", lambda _user_id: frozenset(groups))
+    return groups
+
+
+def test_a_member_is_told_nrk_is_linked_and_plays(client, linked, podcasts_group):
+    podcasts_group.add("podcasts")
+
+    assert client.get("/api/devices/account", headers=_auth()).get_json()["nrk"] == {"linked": True}
+    assert client.get(PLAYBACK_URL, headers=_auth()).status_code == 200
+
+
+def test_a_non_member_is_told_nrk_isnt_linked_and_is_refused(client, linked, fake, podcasts_group):
+    podcasts_group.add("countdown")
+
+    assert client.get("/api/devices/account", headers=_auth()).get_json()["nrk"] == {"linked": False}
+    assert client.get(PLAYBACK_URL, headers=_auth()).status_code == 409
+    assert client.put(PROGRESS_URL, json=PODCASTS["progress_report"], headers=_auth()).status_code == 409
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(("groups", "subscribed"), [({"podcasts"}, True), ({"countdown"}, False)])
+def test_only_a_members_touchscreen_is_in_the_nrk_set(app, client, linked, podcasts_group, groups, subscribed):
+    podcasts_group.update(groups)
+    etag = client.get(CONFIG_URL, headers=_auth()).headers["ETag"]
+
+    client.put(f"{CONFIG_URL}/podcasts", json={"enabled": True}, headers={**_auth(), "If-Match": etag})
+
+    assert (linked in app.extensions["redis"].sets.get("v1:sub:nrk", set())) is subscribed
+
+
+def test_the_nrk_page_is_only_for_a_member(app, client, podcasts_group):
+    _paired(app, client)
+
+    assert client.get("/account/nrk").status_code == 404
+    assert client.get("/account/nrk", headers={"Remote-Groups": "countdown"}).status_code == 404
+    assert client.post("/account/nrk", data={"nrk_cookie": "nrk.login=1"}).status_code == 404
+    assert client.get("/account/nrk", headers={"Remote-Groups": "countdown, podcasts"}).status_code == 200
+
+
+def test_the_account_page_offers_nrk_only_to_a_member(client, linked, podcasts_group):
+    member = client.get("/account", headers={"Remote-Groups": "countdown,podcasts"}).get_data(as_text=True)
+    other = client.get("/account", headers={"Remote-Groups": "countdown"}).get_data(as_text=True)
+
+    assert 'action="/account/nrk/disconnect"' in member
+    assert "Podcasts" in member
+    assert 'action="/account/nrk/disconnect"' not in other
+    assert "Podcasts" not in other
+
+
+def test_a_touchscreens_page_has_podcasts_only_for_a_member(client, linked, podcasts_group):
+    member = client.get(f"/device/{linked}", headers={"Remote-Groups": "podcasts"}).get_data(as_text=True)
+    other = client.get(f"/device/{linked}").get_data(as_text=True)
+
+    assert 'data-section="podcasts"' in member
+    assert 'data-section="podcasts"' not in other
