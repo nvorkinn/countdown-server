@@ -16,7 +16,7 @@ from pydantic import TypeAdapter
 
 from broker.db import db
 from broker.models import Device, DeviceConfig, GitHubToken, GlowmarktCredentials, ParcelKey, SpotifyToken
-from broker.services import config_store, pairing, render_jobs
+from broker.services import clips, config_store, pairing, render_jobs
 from tests.conftest import account_of
 
 ROOT = Path(__file__).parent.parent.parent
@@ -405,10 +405,11 @@ def test_the_broker_writes_the_store_as_it_starts(app, store, paired_client):
     store.flushall()  # Redis restarted, or the broker is the first to write the configs
     hooks = runpy.run_path(str(ROOT / "gunicorn.conf.py"))
 
-    with patch.object(config_store, "start_resync") as start_resync:
+    with patch.object(config_store, "start_resync") as start_resync, patch.object(clips, "start_purge") as start_purge:
         hooks["post_worker_init"](SimpleNamespace(wsgi=app))  # the app gunicorn loaded
 
     start_resync.assert_called_once_with(app)  # and every minute from then on
+    start_purge.assert_called_once_with(app)  # the clips' clean-up, every quarter of an hour
     assert _stored(store, device_id)["arrivals"]["stops"] == [{"source": "tfl", "id": "940GZZLUEUS"}]
     assert store.smembers("v1:sub:tfl") == {"940GZZLUEUS"}
 
@@ -417,7 +418,11 @@ def test_the_broker_starts_even_when_redis_is_down(app, paired_client):
     app.extensions["redis"] = redis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.1)
     hooks = runpy.run_path(str(ROOT / "gunicorn.conf.py"))
 
-    with patch.object(config_store, "logger") as logger, patch.object(config_store, "start_resync"):
+    with (
+        patch.object(config_store, "logger") as logger,
+        patch.object(config_store, "start_resync"),
+        patch.object(clips, "start_purge"),
+    ):
         hooks["post_worker_init"](SimpleNamespace(wsgi=app))
 
     logger.warning.assert_called_once()

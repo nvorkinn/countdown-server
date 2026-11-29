@@ -21,6 +21,9 @@ erDiagram
     devices ||--o{ soloist_codes : "codes to save them with"
     devices ||--o| touchscreen_setups : "a touchscreen's setup"
     devices }o..o| screen_defaults : "owner's settings for new screens"
+    devices |o..o{ clips : "a touchscreen's inbox (no FK)"
+    devices |o..o| clip_kiosks : "its Matrix user (no FK)"
+    devices }o..o{ clip_rooms : "a pair's Matrix room (no FK)"
 
     devices {
         string device_id PK "token_hex(6)"
@@ -134,6 +137,30 @@ erDiagram
         boolean phone_paired
         datetime finished_at
     }
+    clip_kiosks {
+        string device_id PK "the touchscreen"
+        string displayname "last set on @kiosk-<device id>"
+    }
+    clip_rooms {
+        string device_a PK "the lower device id"
+        string device_b PK
+        string room_id "Matrix's"
+    }
+    clips {
+        string id PK "random; one per recipient"
+        string sender_device_id
+        string recipient_device_id
+        string room_id
+        string event_id "the message, as its sender"
+        string mxc "the file, shared by a clip's recipients"
+        string kind "audio or video"
+        int duration_ms
+        int size
+        datetime sent_at
+        datetime heard_at
+        datetime deleted_at "out of the inbox; purged later"
+        datetime redacted_at
+    }
     screen_defaults {
         string user_id PK "the owner"
         string type PK "epaper or touchscreen"
@@ -160,6 +187,9 @@ erDiagram
 | `soloist_keys` | touchscreen and person | A person's own Spotify Soloist API key, encrypted, sent only to the touchscreen it was saved for. `person` is the touchscreen's name for them. |
 | `soloist_codes` | live code | A touchscreen's code for one of its people to save their key with: 10 minutes, one use. Lapsed codes are swept whenever a new one is issued. |
 | `touchscreen_setups` | touchscreen that reports on its setup | What a touchscreen's setup needs kept, so that it and its owner's phone show the same step (`services/touchscreen_setup.py`): the PKCE challenge of its first Spotify sign-in (never the verifier), what the touchscreen reports (its Soloist's name and sign-in, its phone paired, finished) and what the phone's pages did (back from Spotify, location saved or skipped). Made by its first report, before it is paired; reset when it changes hands. |
+| `clip_kiosks` | touchscreen with a Matrix user | `@kiosk-<device id>`, which the broker made on the homeserver as the clips' application service (`services/clips.py`), and the display name last set on it, so a renamed touchscreen's is set again. |
+| `clip_rooms` | pair of touchscreens that have sent each other a clip | The unencrypted Matrix room their clips go through, made by the first to send. |
+| `clips` | clip and recipient | A row in a touchscreen's inbox: the homeserver keeps the file (`mxc`) and the message (`event_id`). A delete only sets `deleted_at`; every 15 minutes `clips.purge` redacts the message of each deleted or week-old row (`redacted_at`), has the file deleted once no row that's kept has it, and drops the rows. |
 | `screen_defaults` | user and device type | The settings the user's new screens of that type start with: a snapshot of one screen's `device_config` columns (`services/screen_defaults.py` says which), applied the first time the user pairs with a screen. Not linked to the screen it was saved from. |
 
 - **Accounts.** The six login tables are keyed by the user id of a device's owner (`device_users`), not by screen: a login serves all
@@ -170,7 +200,8 @@ erDiagram
 - **Encryption.** The encrypted columns use Fernet with `CREDENTIAL_ENCRYPTION_KEY`. The screen secret is stored as an
   unsalted SHA-256, which is enough for a long random string. The pairing token, pairing codes and Spotify tokens are
   in the clear.
-- **Deleting.** Every table but the logins hangs off `devices`. There's no `ON DELETE` in the schema: the ORM cascades, so
+- **Deleting.** Every table but the logins and the clips' hangs off `devices`. The clips' tables have no foreign key, so
+  a forgotten touchscreen's clips are still purged from Matrix when they expire. There's no `ON DELETE` in the schema: the ORM cascades, so
   `flask devices forget` removes the device and all its rows. SQLite enforces the foreign keys.
 - **Resetting.** `flask devices unpair --config` replaces `device_config`, so its width and height go back to the column
   defaults (480x800), not the size the screen registered with. Registering again doesn't update them.

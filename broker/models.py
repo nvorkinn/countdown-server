@@ -740,3 +740,65 @@ class RendererAssignment(Model):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
     device: Mapped[Device | None] = relationship(back_populates="assignment")
+
+
+# What a clip is (Clip.kind): a voice clip or a video clip, both WebM.
+type ClipKind = Literal["audio", "video"]
+CLIP_KINDS: tuple[ClipKind, ...] = ("audio", "video")
+
+
+class ClipKiosk(Model):
+    """A touchscreen's own Matrix user, `@kiosk-<device id>`, once the broker has made it (services/clips.py).
+
+    The broker is a Matrix application service and acts as the user itself, so nothing here is secret. `displayname`
+    is the name last set on it, so a renamed touchscreen's is set again. Not linked to `devices`: a forgotten device's
+    user stays on the homeserver, and so does this row.
+    """
+
+    __tablename__ = "clip_kiosks"
+
+    device_id: Mapped[str] = mapped_column(String, primary_key=True)
+    displayname: Mapped[str | None] = mapped_column(String)
+
+
+class ClipRoom(Model):
+    """The Matrix room two touchscreens' clips go through: one a pair, made the first time either sends the other one.
+
+    `device_a` is the lower of the two device ids. Not linked to `devices`, as a forgotten device's clips outlive it
+    until they expire (Clip).
+    """
+
+    __tablename__ = "clip_rooms"
+
+    device_a: Mapped[str] = mapped_column(String, primary_key=True)
+    device_b: Mapped[str] = mapped_column(String, primary_key=True)
+    room_id: Mapped[str] = mapped_column(String)
+
+
+class Clip(Model):
+    """A voice or video clip one touchscreen sent another: a row in the recipient's inbox (services/clips.py).
+
+    The homeserver keeps the file (`mxc`, one upload shared by the rows of a clip sent to several) and the message
+    (`event_id`, in the pair's `room_id`, sent by the sender's Matrix user); this is the index the routes read.
+    `id` is opaque to the tablet. A recipient's delete only sets `deleted_at` (the inbox leaves it out); the retention
+    job (clips.purge) redacts the message of every deleted or expired row (`redacted_at`), deletes the file once no
+    row that's kept has it, and drops the rows. Not linked to `devices`: a forgotten device's clips stay until then,
+    so their messages and files are still cleaned up.
+    """
+
+    __tablename__ = "clips"
+    __table_args__ = (Index("ix_clips_recipient_sent", "recipient_device_id", "sent_at"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    sender_device_id: Mapped[str] = mapped_column(String)
+    recipient_device_id: Mapped[str] = mapped_column(String)
+    room_id: Mapped[str] = mapped_column(String)
+    event_id: Mapped[str] = mapped_column(String)
+    mxc: Mapped[str] = mapped_column(String, index=True)
+    kind: Mapped[ClipKind] = mapped_column(String)
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    size: Mapped[int] = mapped_column(Integer)
+    sent_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    heard_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    redacted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

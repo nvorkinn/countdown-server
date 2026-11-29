@@ -62,6 +62,16 @@ def load(app: Flask) -> None:
     # Unset (the default) turns GET /api/status/devices off.
     app.config["STATUS_TOKEN"] = os.environ.get("STATUS_TOKEN", "")
 
+    # Tablet clips (services/clips.py): countdown-server is a Matrix application service on this homeserver, acting
+    # as each touchscreen's own Matrix user (@kiosk-<device id>). MATRIX_URL is the client API as the broker reaches
+    # it, MATRIX_SERVER_NAME the users' domain. MATRIX_AS_TOKEN is the appservice's token (a server secret, never sent
+    # to a device or logged); unset (the default), clips are off and their routes answer 503. MATRIX_HS_TOKEN is only
+    # in the registration: the homeserver has no URL to push to.
+    app.config["MATRIX_URL"] = os.environ.get("MATRIX_URL", "http://continuwuity:8008").rstrip("/")
+    app.config["MATRIX_SERVER_NAME"] = os.environ.get("MATRIX_SERVER_NAME", "vorkinn.org")
+    app.config["MATRIX_AS_TOKEN"] = os.environ.get("MATRIX_AS_TOKEN", "")
+    app.config["MATRIX_HS_TOKEN"] = os.environ.get("MATRIX_HS_TOKEN", "")
+
     # Which deployment this is (config/<environment>.env sets it). Anything but prod is named in a banner on every page
     # and before each page's title, so the dev site can't be mistaken for the real one.
     environment = os.environ.get("ENVIRONMENT", "prod").strip().lower()
