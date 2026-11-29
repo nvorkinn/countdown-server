@@ -131,6 +131,8 @@ jobs:
           build-args: |
             DBIP_VERSION=${{ steps.geodata.outputs.dbip }}
             PLACES_VERSION=${{ steps.geodata.outputs.places }}
+            ZCTAS_VERSION=${{ steps.geodata.outputs.zctas }}
+            MTA_VERSION=${{ steps.geodata.outputs.mta }}
 
       - name: Keep the digest for the join
         env:

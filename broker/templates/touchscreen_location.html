@@ -19,7 +19,7 @@
      data-status-url="{{ url_for('devices.get_setup', device_id=device_id) }}"
      data-setup-url="{{ url_for('pages.phone_setup', device_id=device_id) }}">
     <h2 class="lead">Where is your touchscreen?</h2>
-    <p class="note">It shows the weather, local notices and live bus and Tube times for where it is.</p>
+    <p class="note">It shows the weather, local notices and live departures for where it is.</p>
     <form method="POST" action="{{ url_for('setup_location.near', device_id=device_id) }}" id="locateForm"
           data-type-url="{{ url_for('setup_location.type_postcode', device_id=device_id, located='no') }}">
         <input type="hidden" name="latitude">
@@ -80,7 +80,7 @@
 
 {% elif view == "stops" %}
 <div class="step">
-    <h2 class="lead">The touchscreen can show live bus and Tube times</h2>
+    <h2 class="lead">The touchscreen can show live {{ "subway" if subway else "bus and Tube" }} times</h2>
     <p class="note">Tap the stops you use most.</p>
     <form class="stops" method="POST" action="{{ url_for('setup_location.save', device_id=device_id) }}">
         <input type="hidden" name="postcode" value="{{ place.postcode }}">
@@ -94,7 +94,7 @@
             <span class="stop-name">{{ stop.name }}</span>
             <span class="stop-lines">
                 {% for line in stop.lines %}
-                <span class="chip" style="background: {{ line.colours[0] }}; color: {{ line.colours[1] }}">{{ line.name }}</span>
+                <span class="chip{% if subway %} is-bullet{% endif %}" style="background: {{ line.colours[0] }}; color: {{ line.colours[1] }}">{{ line.name }}</span>
                 {% endfor %}
             </span>
             <span class="stop-distance">{{ stop.distance }}</span>

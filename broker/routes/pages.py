@@ -104,6 +104,8 @@ def _subscriptions() -> dict[str, set[str]]:
     subs: dict[str, set[str]] = {
         "tfl": set(),
         "entur": set(),
+        # New York's subway stations (MTA:<station>), for the MTA's departures and its service alerts.
+        "mta": set(),
         "weather": set(),
         "glow": set(),
         "spotify": set(),
@@ -128,7 +130,7 @@ def _subscriptions() -> dict[str, set[str]]:
     }
     for config in configs:
         for stop_id in config.tfl_stop_ids:
-            subs["entur" if stop_id.startswith("NSR:") else "tfl"].add(stop_id)
+            subs[stops.source_of(stop_id)].add(stop_id)
         # By the place picked, not the text typed, so screens that picked the same place share its forecast.
         if weather_key := weather_place.weather_key(config):
             subs["weather"].add(weather_key)
@@ -572,7 +574,7 @@ def _save_device_config(device_id: str) -> ResponseReturnValue:
     place, errors = _weather_place(config)
     address = None
     if postcode is None:
-        errors.append(f'"{raw_postcode.strip()}" isn\'t a valid UK or Norwegian postcode.')
+        errors.append(f'"{raw_postcode.strip()}" isn\'t a valid UK or Norwegian postcode, or US ZIP code.')
     else:
         address, address_errors = _address(config, postcode)
         errors += address_errors

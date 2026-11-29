@@ -10,15 +10,15 @@
             id="postcode"
             name="postcode"
             value="{{ config.postcode }}"
-            placeholder="e.g. SW1A 1AA or 0150"
-            pattern="\s*([A-Za-z]{1,2}[0-9][A-Za-z0-9]?\s*[0-9][A-Za-z]{2}|[0-9]{4})\s*"
-            title="A UK or Norwegian postcode, e.g. SW1A 1AA or 0150"
+            placeholder="e.g. SW1A 1AA, 0150 or 10036"
+            pattern="\s*([A-Za-z]{1,2}[0-9][A-Za-z0-9]?\s*[0-9][A-Za-z]{2}|[0-9]{4}|[0-9]{5}(-?[0-9]{4})?)\s*"
+            title="A UK or Norwegian postcode, or a US ZIP code, e.g. SW1A 1AA, 0150 or 10036"
             autocapitalize="characters"
             autocomplete="postal-code"
             maxlength="10"
             aria-describedby="postcode_hint"
         >
-        <p id="postcode_hint" class="form-hint">Picks the local notices, in the UK or Norway.</p>
+        <p id="postcode_hint" class="form-hint">Picks the local notices, in the UK, Norway or the US.</p>
     </div>
     {# A Norwegian notice board's household address (NoticeBoardAddress), for its bin collection days: shown only for a
        Norwegian postcode, and emptied when the postcode changes, as saving a new postcode clears it. #}

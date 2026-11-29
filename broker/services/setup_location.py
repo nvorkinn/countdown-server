@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from countdown_api.models import Arrivals, DepartureStop, NoticeBoard
 from flask import current_app
 
-from broker.clients import kartverket, postcodes_io
+from broker.clients import kartverket, postcodes_io, zippopotam
 from broker.services import config_sections, stops, weather_place
 from broker.services.postcodes import normalize_postcode, postcode_country
 
@@ -25,16 +25,18 @@ MOST_STATIONS = 3
 MOST_BUS_STOPS = 5
 # The most of a bus stop's routes shown, the rest counted ("+3").
 MOST_ROUTES = 6
+# The modes offered as stations: London's Tube and New York's subway.
+STATION_MODES = ("tube", "subway")
 # How many stops one save takes: every one a page offers, and no more.
 MOST_STOPS = MOST_STATIONS + MOST_BUS_STOPS
 
 
 class NotAPostcodeError(ValueError):
-    """What was typed is neither a UK nor a Norwegian postcode."""
+    """What was typed is neither a UK nor a Norwegian postcode, nor a US ZIP code."""
 
 
 class LookupUnavailableError(Exception):
-    """The postcode's source (postcodes.io, Kartverket) couldn't be asked."""
+    """The postcode's source (postcodes.io, Kartverket, Zippopotam.us) couldn't be asked."""
 
 
 @dataclass(frozen=True)
@@ -47,7 +49,7 @@ class Place:
 
 
 def find_postcode(typed: str) -> Place | None:
-    """Return where a UK or Norwegian postcode is, or None for one its source doesn't know.
+    """Return where a UK or Norwegian postcode or a US ZIP code is, or None for one its source doesn't know.
 
     Raises NotAPostcodeError for anything that isn't one's shape, and LookupUnavailableError if its source couldn't
     be asked.
@@ -58,10 +60,16 @@ def find_postcode(typed: str) -> Place | None:
     try:
         if postcode_country(postcode) == "NO":
             found = kartverket.postcode_position(postcode)
+        elif postcode_country(postcode) == "US":
+            found = zippopotam.lookup(postcode)
         else:
             found = postcodes_io.lookup(postcode)
             postcode = found["postcode"] if found is not None else postcode
-    except (kartverket.AddressLookupUnavailableError, postcodes_io.PostcodesUnavailableError) as error:
+    except (
+        kartverket.AddressLookupUnavailableError,
+        postcodes_io.PostcodesUnavailableError,
+        zippopotam.ZipLookupUnavailableError,
+    ) as error:
         raise LookupUnavailableError from error
     if found is None:
         return None
@@ -71,8 +79,9 @@ def find_postcode(typed: str) -> Place | None:
 def stops_near(latitude: float, longitude: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return the stations and the bus stops near a position to offer, nearest first: (stations, bus stops).
 
-    At most MOST_STATIONS and MOST_BUS_STOPS, each as stops.near answers a stop. None of either outside TfL's area,
-    or when TfL can't be asked: the step goes on without them.
+    At most MOST_STATIONS and MOST_BUS_STOPS, each as stops.near answers a stop: the Tube's or New York's subway's
+    stations. None of either outside TfL's area and New York, or when TfL can't be asked: the step goes on without
+    them.
     """
     try:
         near = stops.near(latitude, longitude)
@@ -80,8 +89,8 @@ def stops_near(latitude: float, longitude: float) -> tuple[list[dict[str, Any]],
         # Its type only: the error's text quotes the URL, with the position and the TfL key.
         current_app.logger.warning("Couldn't list the stops near a setup's postcode: %s", type(error).__name__)
         return [], []
-    stations = [stop for stop in near if stop["mode"] == "tube"][:MOST_STATIONS]
-    bus_stops = [stop for stop in near if stop["mode"] != "tube"][:MOST_BUS_STOPS]
+    stations = [stop for stop in near if stop["mode"] in STATION_MODES][:MOST_STATIONS]
+    bus_stops = [stop for stop in near if stop["mode"] not in STATION_MODES][:MOST_BUS_STOPS]
     return stations, bus_stops
 
 
@@ -94,7 +103,7 @@ def save(config: DeviceConfig, postcode: str, place: dict[str, Any] | None, stop
     """
     normalized = normalize_postcode(postcode)
     if not normalized:
-        return "the postcode must be a UK or a Norwegian one"
+        return "the postcode must be a UK or a Norwegian one, or a US ZIP code"
     board = NoticeBoard(postcode=normalized, country=postcode_country(normalized))
     if (reason := config_sections.set_section(config, "notice_board", board)) is not None:
         return reason

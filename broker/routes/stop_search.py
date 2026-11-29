@@ -1,4 +1,4 @@
-"""Stop search for the stop pickers, the settings site's and a device's own, across London and Norway.
+"""Stop search for the stop pickers, the settings site's and a device's own, across London, Norway and New York.
 
 It spends the broker's TfL key, so it needs a signed-in person or a paired device's secret.
 """

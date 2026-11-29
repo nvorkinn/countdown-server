@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from flask import Blueprint, Response, current_app, g, redirect, render_template, request, url_for
 
 from broker.auth import require_paired_user
-from broker.clients import postcodes_io, weather
+from broker.clients import mta, postcodes_io, weather
 from broker.db import db
 from broker.models import Device, DeviceConfig
 from broker.routes.location import MAX_LATITUDE, MAX_LONGITUDE, _postcodes_near
@@ -64,7 +64,7 @@ KILOMETRE = 1000
 
 UNKNOWN = "Hmm, we couldn't find that postcode."
 FAILED = "Something went wrong there. Try again?"
-NOT_ONE = "That doesn't look like a UK or Norwegian postcode."
+NOT_ONE = "That doesn't look like a UK or Norwegian postcode, or a US ZIP code."
 
 
 def _at_step(view: Any) -> Any:  # noqa: ANN401 -- a view, wrapped
@@ -152,6 +152,8 @@ def postcode() -> ResponseReturnValue:
         place=place,
         stations=[_station(stop) for stop in stations],
         bus_stops=[_bus_stop(stop) for stop in bus_stops],
+        # New York's: its subway's stations, never a bus stop (stops.near).
+        subway=any(stop.get("source") == "mta" for stop in stations),
     )
 
 
@@ -229,13 +231,20 @@ def _distance(metres: float) -> str:
 
 
 def _station(stop: dict[str, Any]) -> dict[str, Any]:
-    """Return what a station's card shows: its name without "Underground Station", its lines in TfL's colours."""
+    """Return what a station's card shows: its name without "Underground Station", its lines in their colours.
+
+    A Tube station's in TfL's, a New York subway station's bullets in the MTA's (its routes' GTFS colours).
+    """
+    subway = stop.get("source") == "mta"
     return {
         "id": stop["id"],
         "name": _STATION_SUFFIX.sub("", stop["name"]),
         "distance": _distance(stop["distance"]),
         "lines": [
-            {"name": line, "colours": LINE_COLOURS.get(line.lower(), FALLBACK_LINE_COLOURS)}
+            {
+                "name": line,
+                "colours": mta.line_colours(line) if subway else LINE_COLOURS.get(line.lower(), FALLBACK_LINE_COLOURS),
+            }
             for line in stop.get("lines", [])
         ],
     }

@@ -211,6 +211,8 @@ jobs:
           build-args: |
             DBIP_VERSION=${{ steps.geodata.outputs.dbip }}
             PLACES_VERSION=${{ steps.geodata.outputs.places }}
+            ZCTAS_VERSION=${{ steps.geodata.outputs.zctas }}
+            MTA_VERSION=${{ steps.geodata.outputs.mta }}
 
       # Fixable HIGH/CRITICAL vulnerabilities in the image's OS packages, the broker's Python packages and the Go
       # binaries inside the infra images, plus Dockerfile misconfigurations. Accepted findings live in
