@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from broker import create_app
-from broker.clients import apple_music
+from broker.clients import apple_music, pocket_id
 from broker.db import db
 from broker.models import Device, DeviceConfig
 from broker.services import assignments, frame_record, pairing, render_jobs, renderer_config
@@ -45,6 +45,14 @@ def _keep_loggers_enabled():
     for lg in logging.Logger.manager.loggerDict.values():
         if isinstance(lg, logging.Logger) and lg.disabled and lg not in disabled:
             lg.disabled = False
+
+
+@pytest.fixture(autouse=True)
+def _forget_pocket_id_groups():
+    """Start each test with no user's Pocket ID groups known (pocket_id.groups_of keeps them for the process)."""
+    pocket_id.forget_groups()
+    yield
+    pocket_id.forget_groups()
 
 
 @pytest.fixture(scope="session")

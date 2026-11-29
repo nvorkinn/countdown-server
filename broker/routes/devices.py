@@ -623,11 +623,14 @@ def get_podcasts(device_id: str) -> ResponseReturnValue:
 
 
 def _nrk_owner(device_id: str) -> str | ResponseReturnValue:
-    """Return the owner whose NRK the device plays from; the 409 for one unpaired or whose owner hasn't NRK linked."""
+    """Return the owner whose NRK the device plays from; the 409 for one unpaired or whose owner hasn't NRK linked.
+
+    An owner who may not use Podcasts (accounts.may_use_podcasts) is as one with NRK unlinked, as getAccount says.
+    """
     device = db.session.get_one(Device, device_id)
     if device.paired_at is None or device.owner is None:
         return jsonify(error="the device isn't paired yet"), 409
-    if not nrk_session.linked(device.owner):
+    if not nrk_session.linked(device.owner) or not accounts.may_use_podcasts(device.owner):
         return jsonify(error="the owner's account hasn't NRK linked"), 409
     return device.owner
 
