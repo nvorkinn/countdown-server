@@ -153,7 +153,7 @@ def _table_cookies(text: str) -> dict[str, str]:
     cookies: dict[str, str] = {}
     for line in text.splitlines():
         cells = [cell.strip() for cell in line.split("\t")]
-        if not line.strip() or line.startswith("#") and not line.startswith("#HttpOnly_"):
+        if not line.strip() or (line.startswith("#") and not line.startswith("#HttpOnly_")):
             continue
         if len(cells) == NETSCAPE_FIELDS and cells[1].upper() in {"TRUE", "FALSE"}:
             # Netscape: domain, subdomains, path, secure, expiry, name, value.

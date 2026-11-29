@@ -179,10 +179,12 @@ RADIO = {"nrk.login": "1", "nrk.auth.v2": "s-1"}
         ),
         json.dumps({"cookies": [{"name": "nrk.login", "value": "1"}, {"name": "nrk.auth.v2", "value": "s-1"}]}),
         json.dumps(RADIO),
-        "# Netscape HTTP Cookie File\n"
-        ".nrk.no\tTRUE\t/\tTRUE\t0\tnrk.login\t1\n"
-        "#HttpOnly_radio.nrk.no\tFALSE\t/\tTRUE\t0\tnrk.auth.v2\ts-1\n"
-        "innlogging.nrk.no\tFALSE\t/\tTRUE\t0\tidp\tx\n",
+        (
+            "# Netscape HTTP Cookie File\n"
+            ".nrk.no\tTRUE\t/\tTRUE\t0\tnrk.login\t1\n"
+            "#HttpOnly_radio.nrk.no\tFALSE\t/\tTRUE\t0\tnrk.auth.v2\ts-1\n"
+            "innlogging.nrk.no\tFALSE\t/\tTRUE\t0\tidp\tx\n"
+        ),
         "Name\tValue\tDomain\nnrk.login\t1\t.nrk.no\nnrk.auth.v2\ts-1\tradio.nrk.no\nidp\tx\tinnlogging.nrk.no\n",
         "nrk.login\t1\nnrk.auth.v2\ts-1",
     ],
