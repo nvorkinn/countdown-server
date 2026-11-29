@@ -16,7 +16,7 @@ PODCASTS = fixtures.load("podcasts.json")
 SHOWS = {show["id"]: show for show in PODCASTS["value"]["shows"]}
 NRK_USER = "nrk-sub-1"
 TOKEN = "nrk-access-token"
-COOKIE = "nrk.login=1; nrk.auth.v2=session-1"
+COOKIE = "nrk.login=1; nrk-auth-v2=session-1"
 
 
 def _sizes(url: str | None) -> list[dict[str, Any]]:

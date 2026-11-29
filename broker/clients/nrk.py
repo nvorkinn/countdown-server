@@ -2,10 +2,11 @@
 
 NRK has no sign-in for other apps, and its own (innlogging.nrk.no) asks a Cloudflare Turnstile check that only its own
 page can pass, so the server never signs in with an email and password. What it takes is radio.nrk.no's own session:
-the cookies a browser signed in to radio.nrk.no sends it (`nrk.login` is only a flag; the session is in the
-`nrk.auth.*` ones), as the `Cookie` header that browser sends. renew() swaps them for an access token
-(auth/session/tokenforsub), as radio.nrk.no's pages do, and keeps them as NRK last set them. What's kept is a
-Session: the cookies, the token, its expiry and NRK's id for the person (`sub`).
+the cookies a browser signed in to radio.nrk.no sends its token refresh (/_auth/web/session/token/refresh): the
+session is `nrk-auth-v2`, which NRK scopes to /_auth/web, so a page's own requests don't carry it. renew() swaps them
+for an access token at that refresh, as radio.nrk.no's pages do, and keeps them as NRK last set them (it sets a new
+`nrk-auth-v2` each time). What's kept is a Session: the cookies, the token, its expiry and NRK's id for the person
+(`sub`).
 
 The psapi (psapi.nrk.no) calls: the catalogue's shows, episodes, playback manifests and search need no login; the
 owner's favourites and listening progress (radio/userdata/<sub>/...) take the token as a bearer.
@@ -24,6 +25,9 @@ from urllib.parse import quote
 import requests
 
 LOGIN_BASE = "https://radio.nrk.no"
+# Where radio.nrk.no's pages swap the session's cookies for a token. Its CSRF check is only that this header is sent.
+REFRESH_PATH = "/_auth/web/session/token/refresh"
+REFRESH_HEADERS = {"X-Auth-CSRF": "1"}
 PSAPI_BASE = "https://psapi.nrk.no"
 # radio.nrk.no's session is a browser's: it's asked as one.
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
@@ -92,7 +96,10 @@ def _json(response: requests.Response, step: str) -> Any:  # noqa: ANN401 -- NRK
 
 
 def parse_cookies(header: str) -> dict[str, str]:
-    """Return the cookies in a `Cookie` header (`a=1; b=2`, with or without the `Cookie:` name), by name."""
+    """Return the cookies in a `Cookie` header (`a=1; b=2`, with or without the `Cookie:` name), by name.
+
+    Of two with one name the first is kept, as a browser lists the one with the longer, more specific path first.
+    """
     header = header.strip()
     name, sep, rest = header.partition(":")
     if sep and name.strip().lower() == "cookie":
@@ -101,7 +108,7 @@ def parse_cookies(header: str) -> dict[str, str]:
     for part in header.split(";"):
         name, sep, value = part.partition("=")
         if sep and name.strip() and value.strip():
-            cookies[name.strip()] = value.strip()
+            cookies.setdefault(name.strip(), value.strip())
     return cookies
 
 
@@ -110,7 +117,9 @@ def read_pasted_cookies(text: str) -> dict[str, str]:
 
     Takes a `Cookie` header, a JSON export (a list of {name, value, domain}, or {"cookies": [...]}, or {name: value}),
     a Netscape cookies.txt, or rows copied from a browser's cookie table (name, value, domain, ...: tab-separated).
-    Cookies for another site (innlogging.nrk.no, say) are left out, since radio.nrk.no is never sent them.
+    Cookies for another site (innlogging.nrk.no, say) or another path (radio.nrk.no's old /auth) are left out, since
+    the token refresh is never sent them, and of two with one name the one with the longer path is kept, as the
+    browser would send first.
     """
     text = text.strip()
     if text[:1] in {"[", "{"}:
@@ -131,41 +140,68 @@ def _for_radio(domain: object) -> bool:
     return host in {"radio.nrk.no", "nrk.no"}
 
 
+def _path_length(path: object) -> int | None:
+    """Return how specific a cookie's `path` is if a browser sends it to the token refresh, None if it doesn't.
+
+    No path: assumed sent, as the least specific.
+    """
+    if not isinstance(path, str) or not path.strip():
+        return 0
+    path = path.strip()
+    sent = path == REFRESH_PATH or REFRESH_PATH.startswith(path if path.endswith("/") else f"{path}/")
+    return len(path) if sent else None
+
+
+class _Jar:
+    """Cookies by name, keeping of two with one name the one with the longer path."""
+
+    def __init__(self) -> None:
+        self.cookies: dict[str, str] = {}
+        self._lengths: dict[str, int] = {}
+
+    def add(self, name: object, value: object, domain: object = "", path: object = "") -> None:
+        length = _path_length(path)
+        if not (isinstance(name, str) and name and isinstance(value, str) and value and _for_radio(domain)):
+            return
+        if length is None or length < self._lengths.get(name, -1):
+            return
+        self.cookies[name] = value
+        self._lengths[name] = length
+
+
 def _json_cookies(data: object) -> dict[str, str]:
     if isinstance(data, dict) and isinstance(data.get("cookies"), list):
         data = data["cookies"]
     if isinstance(data, dict):
         return {k: v for k, v in data.items() if isinstance(k, str) and k and isinstance(v, str) and v}
-    cookies: dict[str, str] = {}
+    jar = _Jar()
     for item in data if isinstance(data, list) else []:
-        if not isinstance(item, dict):
-            continue
-        name, value = item.get("name"), item.get("value")
-        if isinstance(name, str) and name and isinstance(value, str) and value and _for_radio(item.get("domain")):
-            cookies[name] = value
-    return cookies
+        if isinstance(item, dict):
+            jar.add(item.get("name"), item.get("value"), item.get("domain"), item.get("path"))
+    return jar.cookies
 
 
 NETSCAPE_FIELDS = 7
 
 
 def _table_cookies(text: str) -> dict[str, str]:
-    cookies: dict[str, str] = {}
+    jar = _Jar()
     for line in text.splitlines():
         cells = [cell.strip() for cell in line.split("\t")]
         if not line.strip() or (line.startswith("#") and not line.startswith("#HttpOnly_")):
             continue
         if len(cells) == NETSCAPE_FIELDS and cells[1].upper() in {"TRUE", "FALSE"}:
             # Netscape: domain, subdomains, path, secure, expiry, name, value.
-            domain, name, value = cells[0].removeprefix("#HttpOnly_"), cells[5], cells[6]
+            domain, path, name, value = cells[0].removeprefix("#HttpOnly_"), cells[2], cells[5], cells[6]
         elif len(cells) >= 2:  # noqa: PLR2004 -- a name and a value
-            # A cookie table's rows: name, value, then the domain if copied.
-            name, value, domain = cells[0], cells[1], cells[2] if len(cells) > 2 else ""  # noqa: PLR2004
+            # A cookie table's rows: name, value, then the domain and the path if copied.
+            name, value, *rest = cells
+            domain, path = [*rest, "", ""][:2]
         else:
             continue
-        if name and value and name.lower() != "name" and _for_radio(domain):
-            cookies[name] = value
-    return cookies
+        if name.lower() != "name":
+            jar.add(name, value, domain, path)
+    return jar.cookies
 
 
 def cookie_header(cookies: dict[str, str]) -> str:
@@ -183,32 +219,22 @@ def renew(cookie: str) -> Session:
     if not cookies:
         msg = "No NRK cookies"
         raise SessionRefusedError(msg)
-    http = _http()
-
-    def ask(method: str, url: str, step: str) -> requests.Response:
-        # The cookies sent by hand, each once, and what NRK sets kept over what was pasted.
-        response = _check(_send(http, method, url, step, headers={"Cookie": cookie_header(cookies)}), step)
-        cookies.update({c.name: c.value for c in response.cookies if c.value})
-        http.cookies.clear()
-        return response
-
-    ask("POST", f"{LOGIN_BASE}/auth/csrf_init", "the session")
-    ask("GET", f"{LOGIN_BASE}/auth/contextinfo", "the session")
-    response = ask("POST", f"{LOGIN_BASE}/auth/session/tokenforsub/_", "the token")
-    answer = _json(response, "the token")
-    session = answer.get("session") if isinstance(answer, dict) else None
-    if not isinstance(session, dict) or answer.get("state") not in {None, "LoggedIn"}:
+    step = "the token"
+    headers = {"Cookie": cookie_header(cookies), **REFRESH_HEADERS}
+    response = _check(_send(_http(), "POST", f"{LOGIN_BASE}{REFRESH_PATH}", step, headers=headers), step)
+    # What NRK sets (a new nrk-auth-v2 each time) kept over what was pasted.
+    cookies.update({c.name: c.value for c in response.cookies if c.value})
+    answer = _json(response, step)
+    if not isinstance(answer, dict) or answer.get("authState") != "loggedIn":
         msg = "NRK's session isn't signed in"
         raise SessionRefusedError(msg)
-    user = session.get("user")
-    token = session.get("accessToken")
+    user = answer.get("userInfo")
+    token = answer.get("accessToken")
     user_id = user.get("sub") if isinstance(user, dict) else None
-    expiry = session.get("serverEpochExpiry")
-    if not isinstance(expiry, int | float) or isinstance(expiry, bool):
-        expires_in = session.get("expiresIn")
-        expiry = None
-        if isinstance(expires_in, int | float) and not isinstance(expires_in, bool):
-            expiry = time.time() + expires_in
+    expires_in = answer.get("expiresIn")
+    expiry = None
+    if isinstance(expires_in, int | float) and not isinstance(expires_in, bool) and expires_in > 0:
+        expiry = time.time() + expires_in
     if not (isinstance(token, str) and token and isinstance(user_id, str) and user_id and expiry):
         msg = "NRK's token answer is missing a part"
         raise NrkError(msg)

@@ -237,7 +237,7 @@ def test_the_nrk_page_asks_for_radio_nrk_nos_session_cookie(app, client):
 
 @pytest.mark.parametrize(
     "pasted",
-    [" nrk.login=1; nrk.auth.v2=s-0 ", "Cookie: nrk.login=1;nrk.auth.v2=s-0;", "nrk.login = 1 ; nrk.auth.v2 = s-0"],
+    [" nrk.login=1; nrk-auth-v2=s-0 ", "Cookie: nrk.login=1;nrk-auth-v2=s-0;", "nrk.login = 1 ; nrk-auth-v2 = s-0"],
 )
 def test_a_pasted_cookie_nrk_takes_is_kept_as_nrks_session(app, client, monkeypatch, pasted):
     device_id = _paired(app, client)
@@ -253,7 +253,7 @@ def test_a_pasted_cookie_nrk_takes_is_kept_as_nrks_session(app, client, monkeypa
     response = client.post("/account/nrk", data={"nrk_cookie": pasted})
 
     assert response.headers["Location"] == "/account/nrk?linked=1"
-    assert renewed == ["nrk.login=1; nrk.auth.v2=s-0"]
+    assert renewed == ["nrk.login=1; nrk-auth-v2=s-0"]
     with app.app_context():
         row = db.session.get_one(NrkSession, _owner(app, device_id))
         assert (row.cookie, row.access_token, row.nrk_user_id) == ("cookie-1", "token-1", "nrk-sub-1")
@@ -274,7 +274,7 @@ def test_an_uploaded_cookie_export_is_read_like_a_paste(app, client, monkeypatch
         return session
 
     monkeypatch.setattr(nrk, "renew", renew)
-    export = json.dumps([{"name": "nrk.auth.v2", "value": "s-0", "domain": "radio.nrk.no"}]).encode()
+    export = json.dumps([{"name": "nrk-auth-v2", "value": "s-0", "domain": "radio.nrk.no"}]).encode()
 
     response = client.post(
         "/account/nrk",
@@ -283,7 +283,7 @@ def test_an_uploaded_cookie_export_is_read_like_a_paste(app, client, monkeypatch
     )
 
     assert response.headers["Location"] == "/account/nrk?linked=1"
-    assert renewed == ["nrk.auth.v2=s-0"]
+    assert renewed == ["nrk-auth-v2=s-0"]
 
 
 @pytest.mark.parametrize(
@@ -301,7 +301,7 @@ def test_a_cookie_that_fails_says_why_and_keeps_nothing(app, client, monkeypatch
 
     monkeypatch.setattr(nrk, "renew", renew)
 
-    response = client.post("/account/nrk", data={"nrk_cookie": "nrk.auth.v2=secret-cookie"})
+    response = client.post("/account/nrk", data={"nrk_cookie": "nrk-auth-v2=secret-cookie"})
 
     assert response.headers["Location"] == f"/account/nrk?error={says}"
     with app.app_context():
