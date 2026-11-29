@@ -246,6 +246,8 @@ def parcel_disconnect() -> ResponseReturnValue:
 
 # What the NRK page can say went wrong, as its `error`.
 NRK_ERRORS = frozenset({"refused", "unreachable", "empty"})
+# The most of an uploaded cookie export read: far more than radio.nrk.no's cookies take.
+NRK_UPLOAD_LIMIT = 512 * 1024
 
 
 @bp.route("/nrk", methods=["GET", "POST"])
@@ -258,7 +260,7 @@ def connect_nrk() -> ResponseReturnValue:
     """
     user_id = signed_in_user()
     if request.method == "POST":
-        cookie = _session_cookie(request.form.get("nrk_cookie", ""))
+        cookie = _session_cookie(_pasted_or_uploaded())
         if not cookie:
             return redirect(url_for("account.connect_nrk", error="empty"))
         try:
@@ -280,9 +282,17 @@ def connect_nrk() -> ResponseReturnValue:
     )
 
 
+def _pasted_or_uploaded() -> str:
+    """Return the NRK cookies the form sent: the uploaded file's text if there is one, else what was pasted."""
+    upload = request.files.get("nrk_file")
+    if upload and upload.filename:
+        return upload.read(NRK_UPLOAD_LIMIT).decode("utf-8", "replace")
+    return request.form.get("nrk_cookie", "")
+
+
 def _session_cookie(pasted: str) -> str:
-    """Return the cookies pasted (radio.nrk.no's `Cookie` request header) as a `Cookie` header, or "" for none."""
-    return nrk.cookie_header(nrk.parse_cookies(pasted))
+    """Return radio.nrk.no's cookies from what was sent, in any shape clients/nrk takes, as a `Cookie` header."""
+    return nrk.cookie_header(nrk.read_pasted_cookies(pasted))
 
 
 @bp.post("/nrk/disconnect")
