@@ -51,7 +51,7 @@
 <form class="nrk-form" method="POST" action="{{ url_for('account.connect_nrk') }}" enctype="multipart/form-data">
     <ol class="nrk-steps">
         <li>Sign in at <a href="https://radio.nrk.no" target="_blank" rel="noopener">radio.nrk.no</a>.</li>
-        <li>Copy its cookies, in any shape: the <code>Cookie</code> request header from the developer tools' Network tab, the rows of its cookie table, or a cookie export (JSON or cookies.txt). Cookies for other NRK sites are fine; only radio.nrk.no's are kept.</li>
+        <li>Copy its cookies, in any shape: the <code>Cookie</code> request header of its <code>_auth/web/session/token/refresh</code> request in the developer tools' Network tab (a page's own requests leave out the session), the rows of its cookie table, or a cookie export (JSON or cookies.txt). Cookies for other NRK sites are fine; only radio.nrk.no's are kept.</li>
     </ol>
     <div class="form-group">
         <label for="nrk_cookie">Cookies</label>
