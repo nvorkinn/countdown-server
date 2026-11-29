@@ -132,6 +132,7 @@ jobs:
             DBIP_VERSION=${{ steps.geodata.outputs.dbip }}
             PLACES_VERSION=${{ steps.geodata.outputs.places }}
             ZCTAS_VERSION=${{ steps.geodata.outputs.zctas }}
+            ZCTA_SHAPES_VERSION=${{ steps.geodata.outputs.zcta_shapes }}
             MTA_VERSION=${{ steps.geodata.outputs.mta }}
 
       - name: Keep the digest for the join

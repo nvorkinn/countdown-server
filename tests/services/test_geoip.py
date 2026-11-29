@@ -203,9 +203,10 @@ def test_versions_prints_one_line_per_file_for_github_output(monkeypatch, capsys
     monkeypatch.setattr(fetch, "dbip_version", lambda: "2026-11/abc")
     monkeypatch.setattr(fetch, "places_version", lambda: "def")
     monkeypatch.setattr(fetch, "zctas_version", lambda: "ghi.jkl")
+    monkeypatch.setattr(fetch, "zcta_shapes_version", lambda: "pqr")
     monkeypatch.setattr(fetch, "mta_version", lambda: "mno")
     fetch.main(["versions"])
-    assert capsys.readouterr().out == "dbip=2026-11/abc\nplaces=def\nzctas=ghi.jkl\nmta=mno\n"
+    assert capsys.readouterr().out == "dbip=2026-11/abc\nplaces=def\nzctas=ghi.jkl\nzcta_shapes=pqr\nmta=mno\n"
 
 
 def test_an_unknown_command_prints_the_usage():

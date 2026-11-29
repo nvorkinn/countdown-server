@@ -12,6 +12,7 @@ shape the contract doesn't have.
 
 import itertools
 import json
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from countdown_api import keys as store_keys
@@ -45,6 +46,14 @@ if TYPE_CHECKING:
     from redis import Redis
 
 CONFIGS: TypeAdapter[ConfigResponse] = TypeAdapter(ConfigResponse)
+# How soon an MTA alert has to start to be sent ahead: the feed sends a device's notices again within seconds of a
+# change (services/feed.py), so an alert about to start is on its board as it does; later planned work isn't sent yet.
+MTA_LEAD = timedelta(minutes=10)
+
+
+def clock() -> datetime:
+    """Return the server's time, which the MTA alerts in force are picked out by (the tests freeze it)."""
+    return datetime.now(UTC)
 
 
 class NotPairedError(Exception):
@@ -99,8 +108,8 @@ def notices(store: Redis, device_id: str) -> dict[str, Any]:
     for one with parcels switched on, its parcels, as the parcel provider stored them (already narrowed to those its
     settings show). Its Entur stops' situations (Entur's disruption messages on each stop and the lines serving it)
     come whatever its postcode, as its TfL stops' do. Only for a US ZIP code, the National Weather Service's alerts at
-    its place; and for a device with MTA stops, whatever its postcode, the MTA's subway alerts about its stations and
-    the lines that stop there (stored for the whole subway, narrowed here).
+    its place; and for a device with MTA stops, whatever its postcode, the MTA's subway alerts in force about its
+    stations, or about the whole of a line that stops there (stored for the whole subway, narrowed here).
     """
     settings = config(store, device_id)
     board = settings.notice_board
@@ -183,24 +192,56 @@ def _area_keys(
 
 
 def _about_stations(alerts: dict[str, Any] | None, stop_ids: list[str]) -> dict[str, Any] | None:
-    """Return the stored MTA alerts with only those about the device's stations, in the feed's order; None without.
+    """Return the stored MTA alerts about the device's stations and in force, in the feed's order; None without.
 
-    An alert is about a station when its stop_ids name it (a platform's, 127N or 127S, is its station's, 127) or its
-    route_ids name a line that stops there (the station's routes in MTA's static GTFS, mta.route_ids).
+    An alert is about a station when its stop_ids name it (a platform's, 127N or 127S, is its station's, 127): a stop
+    skipped there, a boarding change there, a stretch run local or suspended that takes it in. One whose stop_ids are
+    all elsewhere isn't, even on a line that stops there: the MTA names the stops a skip, a boarding change or a part
+    suspension touches, so "In the Bronx, [2] skips Jackson Av" is about Jackson Av, not Times Sq-42 St. One naming no
+    stop is about whole lines, and about the station when one of its route_ids is a line that stops there (the
+    station's routes in MTA's static GTFS, mta.route_ids): a line's delays, its reduced service, its suspension.
+
+    And it's in force when it has no active periods, or one of them has begun (or begins within MTA_LEAD) and hasn't
+    ended: the feed has planned work for weeks ahead, which the board shouldn't fill with until it's on.
     """
     if alerts is None:
         return None
     stations = {stop_id.removeprefix(mta.PREFIX) for stop_id in stop_ids}
     routes = mta.route_ids(stop_ids)
+    now = clock()
     return {
         **alerts,
         "alerts": [
             alert
             for alert in alerts.get("alerts") or []
-            if any(_station_of(stop) in stations for stop in alert.get("stop_ids") or [])
-            or any(route in routes for route in alert.get("route_ids") or [])
+            if _is_about(alert, stations, routes) and _in_force(alert.get("active_periods") or [], now)
         ],
     }
+
+
+def _is_about(alert: dict[str, Any], stations: set[str], routes: set[str]) -> bool:
+    """Whether an MTA alert is about one of the stations (ids as GTFS has them, "127"), whose lines are `routes`."""
+    stops = alert.get("stop_ids") or []
+    if stops:
+        return any(_station_of(stop) in stations for stop in stops)
+    return any(route in routes for route in alert.get("route_ids") or [])
+
+
+def _in_force(periods: list[dict[str, Any]], now: datetime) -> bool:
+    """Whether an MTA alert's active periods (either end open) take in `now`, or start within MTA_LEAD; none always."""
+    if not periods:
+        return True
+    return any(
+        (period.get("start") is None or _instant(period["start"]) <= now + MTA_LEAD)
+        and (period.get("end") is None or now < _instant(period["end"]))
+        for period in periods
+    )
+
+
+def _instant(value: str) -> datetime:
+    """Return a stored date-time as an aware one: the provider writes UTC, so one without an offset is taken as UTC."""
+    moment = datetime.fromisoformat(value)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
 def _station_of(stop_id: str) -> str:

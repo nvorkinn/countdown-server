@@ -15,11 +15,15 @@ FROM fetch AS places
 ARG PLACES_VERSION
 RUN python /fetch_geodata.py places /geodata
 
-# The US ZIP codes' centres and counties (the Census's, rarely changed) and New York's subway stations (MTA's static
-# GTFS, a few times a year).
+# The US ZIP codes' centres, counties and boundaries (the Census's, rarely changed; the boundaries, a 20 MB layer from
+# a 66 MB download, only with each census) and New York's subway stations (MTA's static GTFS, a few times a year).
 FROM fetch AS zctas
 ARG ZCTAS_VERSION
 RUN python /fetch_geodata.py zctas /geodata
+
+FROM fetch AS zcta_shapes
+ARG ZCTA_SHAPES_VERSION
+RUN python /fetch_geodata.py zcta_shapes /geodata
 
 FROM fetch AS mta
 ARG MTA_VERSION
@@ -45,6 +49,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 COPY --from=dbip /geodata/ geodata/
 COPY --from=places /geodata/ geodata/
 COPY --from=zctas /geodata/ geodata/
+COPY --from=zcta_shapes /geodata/ geodata/
 COPY --from=mta /geodata/ geodata/
 COPY broker/ broker/
 COPY wsgi.py gunicorn.conf.py ./
