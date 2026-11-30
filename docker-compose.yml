@@ -272,7 +272,7 @@ services:
   # reaches it on the host's loopback, 127.0.0.1:6379, which is published for it. The password is the only guard
   # inside the network, and nothing is published beyond loopback.
   redis:
-    image: docker.io/library/redis:8.10-alpine
+    image: docker.io/library/redis:8.12-alpine
     container_name: redis
     logging: *logging
     restart: unless-stopped
@@ -418,7 +418,7 @@ services:
   # within minutes. It is on the edge network for Caddy, and anything else there reaches its port without the login, like
   # every service here. It keeps nothing: its settings and the copy of its tutorials it makes at start are in a tmpfs.
   redis-viewer:
-    image: docker.io/redis/redisinsight:3.10.1
+    image: docker.io/redis/redisinsight:3.10.2
     container_name: redis-viewer
     profiles: [redis-viewer]
     logging: *logging

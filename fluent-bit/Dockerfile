@@ -1,4 +1,4 @@
-FROM fluent/fluent-bit:5.2.0
+FROM fluent/fluent-bit:5.2.1
 
 COPY fluent-bit.yaml parsers.yaml /fluent-bit/etc/
 
