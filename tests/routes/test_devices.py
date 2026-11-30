@@ -49,6 +49,47 @@ def test_register_creates_device(client):
     assert "device_id" in response.get_json()
 
 
+def test_register_starts_a_device_with_the_name_it_was_given(app, client):
+    response = client.post(
+        "/api/devices/register",
+        json={
+            "secret": "a-very-long-device-secret-value",
+            "type": "touchscreen",
+            "width": 1280,
+            "height": 800,
+            "name": "  Lucas   Loops ",
+        },
+    )
+    assert response.status_code == 201
+    with app.app_context():
+        device = db.session.get_one(Device, response.get_json()["device_id"])
+        assert device.device_name == "Lucas Loops"
+
+
+def test_register_leaves_a_device_without_a_name_unnamed(app, client):
+    response = client.post(
+        "/api/devices/register",
+        json={"secret": "a-very-long-device-secret-value", "type": "touchscreen", "width": 1280, "height": 800},
+    )
+    with app.app_context():
+        assert db.session.get_one(Device, response.get_json()["device_id"]).device_name is None
+
+
+@pytest.mark.parametrize("name", [42, "x" * 41])
+def test_register_rejects_a_name_that_isnt_one(client, name):
+    response = client.post(
+        "/api/devices/register",
+        json={
+            "secret": "a-very-long-device-secret-value",
+            "type": "touchscreen",
+            "width": 1280,
+            "height": 800,
+            "name": name,
+        },
+    )
+    assert response.status_code == 400
+
+
 def test_register_rejects_short_secret(client):
     response = client.post("/api/devices/register", json={"secret": "short"})
     assert response.status_code == 400
