@@ -49,7 +49,8 @@ class Screen:
     """What a device says of itself when it registers: its type, its size in pixels and its frame format.
 
     The format is None for a touchscreen, which draws itself. Only a touchscreen says whether it can set its screen's
-    brightness.
+    brightness. `name` is the name it was given where it was made (a friend's touchscreen's own, such as The
+    Norbeats), which a new device starts with as its device_name; None for none.
     """
 
     type: DeviceType
@@ -57,6 +58,7 @@ class Screen:
     height: int
     format: FrameFormat | None = None
     brightness_control: bool = False
+    name: str | None = None
 
 
 def _device_with(secret_hash: str) -> Device | None:
@@ -191,6 +193,7 @@ def _new_device(display_secret_hash: str, screen: Screen, weather: _Weather) -> 
         config=config,
         pairing_token=pairing.token_for(display_secret_hash),
         display_secret_hash=display_secret_hash,
+        device_name=screen.name,
     )
     db.session.add(device)
     return device_id

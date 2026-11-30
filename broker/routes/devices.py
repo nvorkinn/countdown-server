@@ -32,6 +32,7 @@ A new touchscreen's setup runs on its own screen and its owner's phone in step (
 services/touchscreen_setup.py): both ask which step it is at, and the touchscreen reports what only it knows.
 """
 
+import dataclasses
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 import requests
@@ -69,6 +70,7 @@ from broker.models import (
 from broker.routes.pages import _contract_errors, _publish_saved, _write_subscriptions_to_redis
 from broker.services import (
     accounts,
+    assignments,
     config_sections,
     config_store,
     feed,
@@ -107,9 +109,10 @@ def register() -> ResponseReturnValue:
     contract's DeviceRegistration): the secret the device generated and keeps, what it is (one of DEVICE_TYPES; an
     e-paper screen if it doesn't say), its size in pixels and, for an e-paper screen only, the format it takes its frame
     in (one of FRAME_FORMATS). A touchscreen draws itself, so says no format, and may say whether it can set its
-    screen's brightness (false if it doesn't). It becomes a device at once (201 {device_id}); only the secret's hash
-    is stored, and identifies the device. A repeat, e.g. on every boot, is a 200, and changes nothing. A new device's
-    weather location is guessed from its IP.
+    screen's brightness (false if it doesn't). Any device may say the name it was given where it was made ("name",
+    such as a friend's touchscreen's own), which a new device starts with as its device_name. It becomes a device at
+    once (201 {device_id}); only the secret's hash is stored, and identifies the device. A repeat, e.g. on every
+    boot, is a 200, and changes nothing. A new device's weather location is guessed from its IP.
 
     Throttled per IP, every call counting, as anyone can call it.
     """
@@ -145,7 +148,24 @@ def register() -> ResponseReturnValue:
 
 
 def _screen(body: dict) -> registration.Screen | str:
-    """Return what the device says of itself (its type, size and frame format), or what's wrong with it."""
+    """Return what the device says of itself (its type, size, frame format and name), or what's wrong with it."""
+    screen = _screen_of_type(body)
+    if isinstance(screen, str):
+        return screen
+    name = body.get("name")
+    if name is None:
+        return screen
+    if not isinstance(name, str):
+        return "name must be a string"
+    try:
+        cleaned = assignments.clean_name(name)
+    except assignments.NameTooLongError:
+        return f"name must be at most {assignments.NAME_MAX} characters"
+    return dataclasses.replace(screen, name=cleaned)
+
+
+def _screen_of_type(body: dict) -> registration.Screen | str:
+    """Return what the device says of its type, size and frame format, or what's wrong with it."""
     device_type = body.get("type", "epaper")
     width, height, frame_format = body.get("width"), body.get("height"), body.get("format")
     if not _is_device_type(device_type):
