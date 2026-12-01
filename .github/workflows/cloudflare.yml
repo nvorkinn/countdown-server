@@ -1,11 +1,14 @@
 name: Cloudflare
 
-# Checks and plans infra/cloudflare (the DNS records) on pull requests that change it. The plan reads the live zone, so
-# it needs the secrets below and is skipped without them (fork and Dependabot pull requests). Nothing is applied when a
-# change merges, and releases don't touch DNS: the "Run workflow" button (Actions > Cloudflare) plans one environment
+# Checks and plans infra/cloudflare (the DNS records) on pull requests that change it, and on every push to main
+# (unfiltered, so main always gets the full check whatever a pull request's paths skipped, and the plan shows any
+# drift). The plan reads the live zone, so it needs the secrets below and is skipped without them (fork and Dependabot
+# pull requests). Nothing is applied when a change merges, and releases don't touch DNS: the "Run workflow" button (Actions > Cloudflare) plans one environment
 # on any ref, which shows drift, and with "apply" ticked, from main, also applies it after approval. See
 # infra/cloudflare/README.md.
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
     paths:
@@ -27,10 +30,11 @@ on:
 permissions:
   contents: read
 
-# A new push to a PR replaces its running checks.
+# A new push to a pull request cancels the run for its previous commit. Other runs (pushes to main, manual runs) get a
+# group of their own, so they are never cancelled; the apply job has its own group, which keeps applies one at a time.
 concurrency:
-  group: cloudflare-${{ inputs.target || 'pr' }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   # Keep in step with required_version in infra/cloudflare/versions.tf.
@@ -54,7 +58,7 @@ defaults:
 
 jobs:
   validate:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -77,12 +81,12 @@ jobs:
           terraform validate
 
   plan:
-    # A pull request plans both environments; a button run only the one it picked.
+    # A pull request or a push to main plans both environments; a button run only the one it picked.
     name: plan (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(github.event_name == 'pull_request' && '["dev","prod"]' || format('["{0}"]', inputs.target || 'dev')) }}
+        target: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["dev","prod"]' || format('["{0}"]', inputs.target || 'dev')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
