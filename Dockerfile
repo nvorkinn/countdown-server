@@ -34,6 +34,12 @@ FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 # The Python .python-version pins, which the tests run on (Dependabot leaves its minor version alone).
 FROM python:3.14-slim
 
+# Debian's security fixes the base image hasn't been rebuilt on yet (`.trivyignore` lists none for it), and no pip: the
+# app runs from /app/.venv, which uv fills, so the base interpreter's pip (and the copies of msgpack, setuptools and
+# urllib3 inside it, which Trivy flags) is never used.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall --yes pip
+
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1
