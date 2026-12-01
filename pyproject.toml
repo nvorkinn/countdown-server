@@ -46,8 +46,8 @@ dev = [
     "ruff",
     "ty",
 ]
-# The lint jobs' tools (lint.yml, and the file hygiene hooks in tests.yml), run from uv.lock like everything else.
-# CI installs only this group for them (`uv run --only-group lint`).
+# The pre-commit hooks' tools (.pre-commit-config.yaml, which lint.yml runs over every file), run from uv.lock like
+# everything else.
 lint = [
     # The shellcheck and hadolint binaries, as wheels.
     "hadolint-py",
