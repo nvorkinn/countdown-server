@@ -15,7 +15,8 @@ repos:
         exclude: ^(vendor/|broker/static/vendor/)
       - id: trailing-whitespace
         exclude: ^(vendor/|broker/static/vendor/)
-  # Ruff and ty from uv.lock, so commits are checked by the same versions as CI and Dependabot's uv updates bump them.
+  # Ruff, ty and the other linters from uv.lock (Biome from package-lock.json), so commits are checked by the same
+  # versions as CI and Dependabot bumps them.
   # `uv run` syncs the environment first (a no-op when it is up to date). ty checks the whole project at once, not just
   # the files committed, against its installed dependencies.
   - repo: local
@@ -40,6 +41,40 @@ repos:
         pass_filenames: false
         always_run: true
         require_serial: true
+      # Every tracked shell script and Dockerfile outside the vendored submodule.
+      - id: shellcheck
+        name: shellcheck
+        entry: uv run --frozen shellcheck
+        language: system
+        types: [shell]
+        exclude: ^vendor/
+      - id: hadolint
+        name: hadolint
+        entry: uv run --frozen hadolint
+        language: system
+        types: [dockerfile]
+        exclude: ^vendor/
+      # The workflows' security audit, with .github/zizmor.yml. With GH_TOKEN set (as in CI) it also runs the online
+      # audits, such as known-vulnerable actions.
+      - id: zizmor
+        name: zizmor
+        entry: uv run --frozen zizmor --format=plain
+        language: system
+        files: ^\.github/workflows/
+        types: [yaml]
+        require_serial: true
+      # The pages' JS and CSS, with the Biome package-lock.json pins and biome.jsonc's scope (it skips files outside
+      # it). Needs `npm ci` first.
+      - id: biome
+        name: biome
+        entry: npx --no-install biome check --write --no-errors-on-unmatched --files-ignore-unknown=true
+        language: system
+        types_or: [javascript, css]
+        require_serial: true
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
   # These run only on commits that touch .tf files, and need terraform and tflint installed.
   - repo: https://github.com/antonbabenko/pre-commit-terraform
     rev: v1.109.5

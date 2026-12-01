@@ -379,10 +379,11 @@ fresh database with an in-memory Redis, signed in as a user with an e-paper scre
 
 ```bash
 uv run python -m pytest --cov=broker
-uv run ruff check . && uv run ruff format --check .
-uv run ty check
-npm ci && npx biome check --write .   # the pages' JS and CSS; package-lock.json has the version, biome.jsonc the scope
+npm ci && uv run pre-commit run --all-files   # every lint the commit hook runs (Ruff, Biome, shellcheck, zizmor, ...) and ty
+uv run deptry .
 ```
+
+`uv run pre-commit install` runs the same checks on each commit, for the files it changes.
 
 External APIs are mocked and Redis is fakeredis. The render queue's script tests also run against a real
 `redis-server` when one is installed. `node --test tests/browser/*.test.cjs` tests the pages' JavaScript.

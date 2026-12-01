@@ -68,42 +68,10 @@ jobs:
           files: coverage.xml
           disable_search: true
 
-  # Lint and formatting, with the Ruff uv.lock pins.
-  ruff:
-    runs-on: ubuntu-latest
-    steps:
-      # uv checks uv.lock against every project in it, vendor/countdown-api included.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
-
-      # Restore only: this job installs just the dev group, so a cache it saved under the test jobs' key would be
-      # missing most of what they need.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          save-cache: false
-
-      - name: Lint
-        run: uv run --locked --only-dev ruff check .
-
-      - name: Check formatting
-        run: uv run --locked --only-dev ruff format --check .
-
-  # Lint and formatting of the first-party front-end (JS and CSS; see biome.jsonc), with the Biome package-lock.json
-  # pins.
-  biome:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Biome
-        run: npm ci
-
-      - name: Check lint and formatting
-        run: npx --no-install biome ci .
-
-  # Type checking, with the ty uv.lock pins. ty resolves imports from the installed dependencies, so this installs
-  # what the test jobs do (and shares their cache).
+  # The checks that need the project installed, so slower than the Lint workflow's: type checking (ty, with its
+  # uv.lock pins), and unused, missing and transitive dependencies (deptry, against pyproject.toml's [tool.deptry]).
+  # ty resolves imports from the installed dependencies, and deptry's import-name mapping comes from the installed
+  # packages, so this installs what the test jobs do (and shares their cache).
   ty:
     runs-on: ubuntu-latest
     steps:
@@ -116,42 +84,8 @@ jobs:
       - name: Type check
         run: uv run --locked ty check
 
-  # Unused, missing and transitive dependencies, against pyproject.toml's [tool.deptry]. Imports are read from the
-  # source; the import-name mapping comes from the installed packages, so this installs what the test jobs do.
-  deptry:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
-
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-
       - name: Check dependencies
         run: uv run --locked deptry .
-
-  # The file hygiene hooks of .pre-commit-config.yaml. Ruff, ty and the Terraform hooks are skipped: the ruff and ty
-  # jobs above and cloudflare.yml already run them, and they would need the project installed or terraform and tflint.
-  pre-commit:
-    runs-on: ubuntu-latest
-    env:
-      SKIP: ruff-check,ruff-format,ty,terraform_fmt,terraform_validate,terraform_tflint
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Restore only: this job installs just the lint group, so it must not save a cache the test jobs would use.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          save-cache: false
-
-      # The hooks' environments, keyed on the config that pins them.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/pre-commit
-          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
-
-      - name: Run pre-commit
-        run: uv run --frozen --only-group lint pre-commit run --all-files --show-diff-on-failure
 
   # Builds the images and checks the config baked into each. The infra images
   # have their program as the entrypoint, so `check` is just its args. Each is built on the architecture it ships

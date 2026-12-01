@@ -1,5 +1,8 @@
 name: Lint
 
+# The pre-commit hook's checks (.pre-commit-config.yaml) over every file: the file hygiene hooks, Ruff, shellcheck,
+# hadolint, zizmor, Biome and actionlint. Two are skipped: ty, which needs the project installed and is slow, runs in
+# its own job in tests.yml; the Terraform hooks, which need terraform and tflint, run in cloudflare.yml.
 on:
   push:
     branches: [main]
@@ -10,66 +13,33 @@ permissions:
   contents: read
 
 jobs:
-  actionlint:
+  lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    env:
+      SKIP: ty,terraform_fmt,terraform_validate,terraform_tflint
     steps:
+      # uv checks uv.lock against every project in it, vendor/countdown-api included.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          submodules: true
           persist-credentials: false
-      - name: Run actionlint
-        env:
-          VERSION: 1.7.12
-          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/actionlint_${VERSION}_linux_amd64.tar.gz"
-          echo "$SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
-          mkdir "$RUNNER_TEMP/actionlint"
-          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP/actionlint" actionlint
-          "$RUNNER_TEMP/actionlint/actionlint" -color
 
-  zizmor:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Restore only: this job installs just the lint group, so it must not save a cache the test jobs would use.
+      # The hooks run their tools with `uv run`, which installs the project's default groups, as the test jobs do.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      # Biome, from package-lock.json.
+      - name: Install Biome
+        run: npm ci
+
+      # The hooks' own environments (actionlint's), keyed on the config that pins them.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          save-cache: false
-      - name: Run zizmor
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Run pre-commit
         env:
+          # zizmor's online audits (impostor commits, known-vulnerable actions).
           GH_TOKEN: ${{ github.token }}
-        run: uv run --frozen --only-group lint zizmor --format=plain .github/workflows
-
-  shellcheck:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Restore only: this job installs just the lint group, so it must not save a cache the test jobs would use.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          save-cache: false
-      # Every tracked shell script outside the vendored submodule.
-      - name: Run shellcheck
-        run: git ls-files -z -- '*.sh' ':!:vendor' | xargs -0 --no-run-if-empty uv run --frozen --only-group lint shellcheck
-
-  hadolint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Restore only: this job installs just the lint group, so it must not save a cache the test jobs would use.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          save-cache: false
-      # Every tracked Dockerfile outside the vendored submodule.
-      - name: Run hadolint
-        run: git ls-files -z -- 'Dockerfile' '**/Dockerfile' ':!:vendor' | xargs -0 --no-run-if-empty uv run --frozen --only-group lint hadolint
+        run: uv run --frozen pre-commit run --all-files --show-diff-on-failure
