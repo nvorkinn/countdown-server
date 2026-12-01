@@ -4,8 +4,12 @@
 # (`uv pip compile --generate-hashes requirements.in -o requirements.txt` to bump it).
 FROM python:3.14-slim
 
+# Debian's security fixes the base image hasn't been rebuilt on yet, then sqlite-web, then pip goes: nothing runs it
+# after the install, and Trivy flags the copies of msgpack, setuptools and urllib3 inside it.
 COPY requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt && rm /tmp/requirements.txt \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt && rm /tmp/requirements.txt \
+    && python -m pip uninstall --yes pip \
     && useradd --system --no-create-home --uid 10001 --user-group sqlite-web
 
 # Not root. The broker (root, default umask) leaves broker.db readable by everyone; the directory it is in, on the host
