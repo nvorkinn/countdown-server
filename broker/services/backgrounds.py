@@ -8,9 +8,9 @@ caught; dawn is a new picture, and each later one relights the one before, so th
 A picture's prompt is the day's scene (a place with scenes of its own, like London, goes through them a day at a time,
 each with its subject up high and a calm foreground), in that part of the day's light, the season and that hour's
 weather, the day's occasions (a hand-kept calendar: Halloween, Christmas, Eurovision... never the news), a UK bank
-holiday, and the Met Office's warnings for the place, all kept subtle. It asks for the subject along the top, from the
-middle to the right, and keeps the left third, the bottom half and the top edge calm, because the Dashboard's weather
-and notices, departure boards, and tab bar and hourly forecast are laid over them.
+holiday, and the Met Office's warnings for the place, all kept subtle. It asks for a large subject in the window the
+Dashboard leaves open, the upper right between the tab bar and the departure boards, and keeps the left quarter, the
+bottom 40 percent and a thin top edge calm, because the weather and notices, departure boards and tab bar cover them.
 """
 
 from dataclasses import dataclass, field
@@ -540,23 +540,29 @@ def prompt(place: Place, phase: BackgroundPhase, context: Context) -> str:
             "poster, and only up near the main subject."
         ),
         (
-            "Composition: the picture fills a wide screen, with text laid over its left side, its bottom half and its "
-            "top edge, so:"
+            "Composition: the picture fills a wide screen, and panels cover much of it: a thin bar along its top edge, "
+            "a column down its left quarter, and departure boards across its bottom 40 percent. Only a window in the "
+            "upper right stays in view, so:"
         ),
         (
-            "- The very top of the picture, about its top fifth, is a band of plain sky: even the tallest tower or "
-            "spire stays below it, with nothing reaching up into it."
+            "- The main subject fills that window, from about a quarter of the way in to the right edge and from just "
+            "below the top edge to a little above the middle: large and close enough to see clearly, not a small, "
+            "distant skyline."
         ),
         (
-            "- The main subject sits high in the picture, in its upper half just under that band of sky, anywhere from "
-            "the centre to the right. It can be smaller and further away rather than fill the frame."
+            "- Its base, or the horizon or shore it stands on, runs about 55 percent of the way down the picture, so "
+            "the whole subject stays above the departure boards: nothing worth seeing lies below that line."
         ),
         (
-            "- The left third, from top to bottom, is calm and simple: open sky above, the foreground below, with no "
+            "- Only a thin strip at the very top, about its top tenth, is plain sky: the subject's highest point stays "
+            "just under it."
+        ),
+        (
+            "- The left quarter, from top to bottom, is calm and simple: open sky above, the foreground below, with no "
             "landmarks, buildings, trees, people, birds, fireworks, decorations or bright lights in it."
         ),
         (
-            f"- The bottom half is {view.foreground}: calm, even and low in detail across the whole width, with "
+            f"- The bottom 40 percent is {view.foreground}: calm, even and low in detail across the whole width, with "
             "nothing close up in it (no boats, people, railings, benches or objects)."
         ),
         (

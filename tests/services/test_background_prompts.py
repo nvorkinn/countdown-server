@@ -152,7 +152,7 @@ def test_the_prompt_has_the_scene_season_light_weather_occasions_and_the_calm_zo
 
     view = backgrounds.scene_of(LONDON, date(2026, 12, 25))
     assert view.subject in prompt
-    assert f"The bottom half is {view.foreground}" in prompt
+    assert f"The bottom 40 percent is {view.foreground}" in prompt
     assert "early winter (December)" in prompt
     assert "low clouds lit softly" in prompt  # snow is overcast
     assert "falling snow" in prompt
@@ -160,9 +160,9 @@ def test_the_prompt_has_the_scene_season_light_weather_occasions_and_the_calm_zo
     assert "It is Christmas: Christmas lights." in prompt
     assert "bank holiday" not in prompt  # Christmas already says it
     assert "yellow warning of snow" in prompt
-    assert "anywhere from the centre to the right" in prompt
-    assert "The left third, from top to bottom, is calm and simple" in prompt
-    assert "top fifth, is a band of plain sky" in prompt
+    assert "not a small, distant skyline" in prompt
+    assert "The left quarter, from top to bottom, is calm and simple" in prompt
+    assert "about 55 percent of the way down" in prompt
     assert "no text" in prompt
     assert "1280" not in prompt  # zones in words, not pixels
 
