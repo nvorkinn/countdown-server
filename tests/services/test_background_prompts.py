@@ -12,6 +12,8 @@ from broker.services.backgrounds import Context, Occasion, Place, Weather
 FORECAST = StoredForecast.model_validate(fixtures.load("weather.json")["value"])
 LONDON = Place("london-gb-2643743", "London", "GB")
 OSLO = Place("oslo-no-3143244", "Oslo", "NO")
+NEW_YORK = Place("new-york-us-5128581", "New York", "US")
+LOS_ANGELES = Place("los-angeles-us-5368361", "Los Angeles", "US")
 # The example's first day, at noon: its sunrise is 07:58 and sunset 16:22.
 NOON = datetime(2026, 1, 15, 12, tzinfo=UTC)
 
@@ -190,6 +192,28 @@ def test_oslo_goes_through_its_scenes_a_day_at_a_time():
 
     assert set(week) == set(backgrounds.OSLO_SCENES)
     landmarks = ("Holmenkollen", "Opera House", "Storting", "Vigeland", "City Hall")
+    assert all(any(name in view.subject for view in week) for name in landmarks)
+
+
+@pytest.mark.parametrize(
+    ("place", "scenes", "landmarks"),
+    [
+        (
+            NEW_YORK,
+            backgrounds.NEW_YORK_SCENES,
+            ("Brooklyn Bridge", "Statue of Liberty", "Empire State", "Central Park"),
+        ),
+        (
+            LOS_ANGELES,
+            backgrounds.LOS_ANGELES_SCENES,
+            ("Griffith Observatory", "Hollywood Sign", "Santa Monica Pier"),
+        ),
+    ],
+)
+def test_us_cities_go_through_their_own_scenes_a_day_at_a_time(place, scenes, landmarks):
+    week = [backgrounds.scene_of(place, date(2026, 11, 17) + timedelta(days=n)) for n in range(len(scenes))]
+
+    assert set(week) == set(scenes)
     assert all(any(name in view.subject for view in week) for name in landmarks)
 
 

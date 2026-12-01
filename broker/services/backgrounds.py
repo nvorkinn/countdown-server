@@ -390,7 +390,90 @@ OSLO_SCENES = (
         "the palace park's open, plain lawn",
     ),
 )
-SCENES: dict[str, tuple[Scene, ...]] = {"london-gb-2643743": LONDON_SCENES, "oslo-no-3143244": OSLO_SCENES}
+# New York's, the same way: neighbours alternate water, park and aerial.
+NEW_YORK_SCENES = (
+    Scene(
+        "the Brooklyn Bridge's stone towers and cables, Lower Manhattan's skyline rising behind it, seen from far "
+        "up the East River",
+        "the wide, calm East River",
+    ),
+    Scene(
+        "the towers of Central Park South and Midtown rising above the trees at the edge of Central Park",
+        "Sheep Meadow's broad, open lawn, smooth and plain",
+    ),
+    Scene(
+        "the Statue of Liberty on Liberty Island, Lower Manhattan's towers far behind, seen from out in the harbour",
+        "the harbour's wide, calm water",
+    ),
+    Scene(
+        "an aerial view from high over Midtown Manhattan: the Empire State Building and the Chrysler Building among "
+        "their neighbours, Central Park beyond",
+        "the low, dark streets beneath, simple and in shadow",
+    ),
+    Scene(
+        "Lower Manhattan's skyline with One World Trade Center at its heart, seen across the Hudson from Jersey City",
+        "the wide, calm Hudson River",
+    ),
+    Scene(
+        "the view from the hilltop of Sunset Park in Brooklyn: Manhattan's skyline along the horizon across the "
+        "harbour",
+        "the hill's open grass sloping down, smooth and plain",
+    ),
+    Scene(
+        "Midtown's skyline, the Empire State and Chrysler buildings among it, seen across the East River from Long "
+        "Island City, the red Pepsi-Cola sign on the near shore",
+        "the wide, calm East River",
+    ),
+    Scene(
+        "Bethesda Fountain and its terrace in Central Park, the Lake and the trees of the Ramble behind, the towers "
+        "of the Upper West Side above them",
+        "the terrace's wide, plain paving",
+    ),
+)
+# Los Angeles's, the same way: neighbours alternate hillside, coast, park and aerial.
+LOS_ANGELES_SCENES = (
+    Scene(
+        "Griffith Observatory's white domes on the ridge of Mount Hollywood, Downtown's towers far beyond, seen from "
+        "the hills below",
+        "the hillside's open, dry slope, smooth and plain",
+    ),
+    Scene(
+        "Santa Monica Pier and its Ferris wheel reaching out into the Pacific, seen along the beach",
+        "the wide, smooth sand and the calm water's edge",
+    ),
+    Scene(
+        "an aerial view from high over Downtown Los Angeles: its towers, the Wilshire Grand and the U.S. Bank Tower "
+        "among them, the San Gabriel Mountains beyond",
+        "the low, dark streets and freeways beneath, simple and in shadow",
+    ),
+    Scene(
+        "the Hollywood Sign on the slope of Mount Lee, seen from the park below it",
+        "the park's broad, open lawn, smooth and plain",
+    ),
+    Scene(
+        "the palm trees along the bluff of Palisades Park, the coast curving away to the Santa Monica Mountains",
+        "the wide, calm Pacific",
+    ),
+    Scene(
+        "the Walt Disney Concert Hall's curving steel sails on Grand Avenue, Downtown's towers behind",
+        "the open, plain plaza in front of it",
+    ),
+    Scene(
+        "the Getty Center's white stone pavilions on their hilltop above the Sepulveda Pass, seen from the hills "
+        "across",
+        "the open, smooth slope of the hillside below it",
+    ),
+    Scene(
+        "Downtown's towers rising above the palms on the far shore of Echo Park Lake",
+        "the lake's open, still water",
+    ),
+)
+SCENES: dict[str, tuple[Scene, ...]] = {
+    "london-gb-2643743": LONDON_SCENES,
+    "oslo-no-3143244": OSLO_SCENES,
+    "new-york-us-5128581": NEW_YORK_SCENES,
+    "los-angeles-us-5368361": LOS_ANGELES_SCENES,
+}
 
 
 def scene_of(place: Place, day: date) -> Scene:
