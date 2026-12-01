@@ -18,6 +18,6 @@ permissions:
 
 jobs:
   all-checks:
-    uses: nvorkinn/.github/.github/workflows/all-checks.yml@706ad073f62d54c4887a6d1317205881c6422cf1 # v1.1.0
+    uses: nvorkinn/.github/.github/workflows/all-checks.yml@841bc47471ecb951c882314121439d0318e0c2d0 # v1.2.0
     with:
       approve: true
