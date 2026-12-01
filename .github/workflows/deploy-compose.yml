@@ -126,7 +126,7 @@ jobs:
 
       # The shared action: secrets-map.json says what this target needs, and the items are in its collection.
       - name: Fetch the secrets from Vaultwarden
-        uses: nvorkinn/.github/actions/vaultwarden-secrets@706ad073f62d54c4887a6d1317205881c6422cf1 # v1.1.0
+        uses: nvorkinn/.github/actions/vaultwarden-secrets@841bc47471ecb951c882314121439d0318e0c2d0 # v1.2.0
         with:
           map: secrets-map.json
           target: ${{ env.TARGET }}
