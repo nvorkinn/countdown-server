@@ -3,7 +3,10 @@
 # cache in the registry (release.yml) instead of compiling Caddy again. No DNS plugin: certificates come from the HTTP
 # challenge, the records are DNS-only (infra/cloudflare).
 FROM caddy:2.11.9-builder AS builder
-RUN xcaddy build --with github.com/lucaslorentz/caddy-docker-proxy/v2@v2.13.1
+# golang.org/x/net raised past what Caddy 2.11.9 requires (v0.60.0) to v0.62.0, which fixes CVE-2026-78661 (a DoS in
+# x/net/html). Drop the --replace once a Caddy release requires v0.62.0 or later itself.
+RUN xcaddy build --with github.com/lucaslorentz/caddy-docker-proxy/v2@v2.13.1 \
+    --replace golang.org/x/net=golang.org/x/net@v0.62.0
 
 FROM caddy:2.11.9-alpine
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
