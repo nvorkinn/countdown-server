@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ \"$CLAUDE_CODE_REMOTE\" = true ]; then cd \"$CLAUDE_PROJECT_DIR\" && pre-commit install; fi"
+            "command": "if [ \"$CLAUDE_CODE_REMOTE\" = true ]; then echo \"export ZIZMOR_OFFLINE=true\" >> \"$CLAUDE_ENV_FILE\"; cd \"$CLAUDE_PROJECT_DIR\" && pre-commit install; fi"
           }
         ]
       }
