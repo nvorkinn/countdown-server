@@ -42,23 +42,22 @@ Actions. The workflow sets `AWS_REQUEST_CHECKSUM_CALCULATION` and `AWS_RESPONSE_
 which Oracle's S3 API needs (export both to run Terraform from your own machine). State locking is off, so the workflow's
 concurrency group keeps applies to one at a time.
 
-**The credentials are in Vaultwarden, not GitHub** (`secrets-map.json` lists them; the shared action
-`nvorkinn/.github/actions/vaultwarden-secrets` reads them into the job's environment), in the collections the deploys'
-bots already read, so no bot or collection is special to this:
+**The credentials are in OpenBao, not GitHub** (`secrets-map.json` lists them; the shared action
+`nvorkinn/.github/actions/openbao-secrets` logs in with the job's GitHub OIDC token and reads them into the job's
+environment). Each job logs in as a role of cloud-stack's `openbao/roles.json`, which decides what it can read:
 
-- `countdown-server/dev`, read by the **dev bot** (its `BW_CLIENTID`, `BW_CLIENTSECRET` and `BW_PASSWORD` are repository
-  secrets, as plans run on any pull request): `CLOUDFLARE_API_TOKEN_READ`, a **Zone:DNS:Read** token, which a plan uses as
-  `CLOUDFLARE_API_TOKEN`, and the state bucket's key, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`;
-- `countdown-server/prod`, read by the **prod bot** (its `BW_*` are secrets of the `terraform` and `terraform-prod`
-  environments, so they are only there once the environment's reviewers have approved): `CLOUDFLARE_API_TOKEN_EDIT`, a
-  **Zone:DNS:Edit** token, which apply uses as `CLOUDFLARE_API_TOKEN`, and the same two state items (one item each, in both
-  collections).
+- **plan** logs in as `countdown-server-terraform-plan`, bound to this repository alone, as plans run on any pull
+  request with no environment: `infra/cloudflare/read`, a **Zone:DNS:Read** token, which a plan uses as
+  `CLOUDFLARE_API_TOKEN`, and the state bucket's key at `countdown/terraform-state`. Fork and Dependabot pull requests
+  get no OIDC token, so they have no plan;
+- **apply** logs in as `countdown-server-terraform` or `countdown-server-terraform-prod`, bound to the `terraform` or
+  `terraform-prod` environment, whose OIDC token a job only gets once the environment's reviewers have approved:
+  `infra/cloudflare/edit`, a **Zone:DNS:Edit** token, which apply uses as `CLOUDFLARE_API_TOKEN`, and the same state key.
 
-So the write token is readable only with the prod bot's credentials, which only the reviewer-gated `terraform` and
-`terraform-prod` environments, and `prod` (limited to `main` and tags), have: a `dev` job, whose bot can't read
-`countdown-server/prod`, can't get it. (One Edit token serves both environments' zones.)
+So the write token is readable only from the reviewer-gated `terraform` and `terraform-prod` environments (and by
+home-stack's deploy). One Edit token serves both environments' zones.
 
 Cloudflare has no OIDC federation for its API, so these are API tokens. Make them **account-owned** (Manage Account >
 Account API tokens, which keep working if you leave the organisation), with the single permission **Zone > DNS** (Read or
 Edit) and **Zone Resources** covering all zones in the account (so both `countdown.build` and `countdown.run`); set an expiry if you will rotate them. To rotate
-one, edit its item in Vaultwarden.
+one, write the new token to its path in OpenBao.

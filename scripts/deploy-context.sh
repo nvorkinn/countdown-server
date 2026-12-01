@@ -2,7 +2,7 @@
 # Deploys a release to one host from the runner, through the Docker daemon on the host (DOCKER_HOST=ssh://...), without
 # running anything on the host: the compose file, the settings and the secrets are read here, and only containers,
 # images and the data directory are on the host. Used by deploy-compose.yml (release.yml and promote.yml).
-# Usage: deploy-context.sh <target> <tag> <secrets dir>     (target: dev or prod; secrets dir: the vaultwarden-secrets action's output)
+# Usage: deploy-context.sh <target> <tag> <secrets dir>     (target: dev or prod; secrets dir: the openbao-secrets action's output)
 #
 # The project is called countdown-server. Its directory here is a fixed path, /opt/countdown-server: nothing in
 # docker-compose.yml reads the host's filesystem through it (the database is the broker_data volume), but Compose labels
