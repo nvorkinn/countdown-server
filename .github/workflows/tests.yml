@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run for its previous commit. Other runs (pushes to main, manual runs) get a
+# group of their own, so they are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # The tests in 3 shards side by side (pytest-shard, split by test ID), and Codecov merges their coverage reports
   # (codecov.yml waits for all of them). Keep the shard list 0 to N-1 for --num-shards below.

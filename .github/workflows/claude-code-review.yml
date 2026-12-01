@@ -10,6 +10,12 @@ on:
     #   - "src/**/*.js"
     #   - "src/**/*.jsx"
 
+# A new push to a pull request cancels the run for its previous commit. Other runs (pushes to main, manual runs) get a
+# group of their own, so they are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   claude-review:
     # Dependabot-triggered runs only see Dependabot secrets, so the OAuth token is empty and the review fails, which
