@@ -215,7 +215,7 @@ jobs:
   # host's secrets (DEPLOY_HOST and the rest). Dev runs no edge of its own (home-stack's Caddy, Tinyauth and Pocket
   # ID serve it, so the edge profile is off there); production's edge is promote.yml's, in the same deploy. DNS is not
   # part of a release: it is applied on its own (cloudflare.yml).
-  # Dev, through the host's Docker daemon (deploy-compose.yml): one job fetches the secrets from Vaultwarden and deploys
+  # Dev, through the host's Docker daemon (deploy-compose.yml): one job fetches the secrets from OpenBao and deploys
   # every service once the images are built. It starts with the builds rather than after them, so joining the tailnet and
   # fetching the secrets (~35s) happen while they run, and deploy-context.sh waits for the tag's images in the registry
   # (wait_for_images) before it pulls. A re-run of a whole release finds the first attempt's tags already there and may
@@ -224,7 +224,7 @@ jobs:
     name: deploy (dev)
     needs: tag
     uses: ./.github/workflows/deploy-compose.yml
-    # The deploy job (below) asks for id-token: write, to join the tailnet with GitHub's OIDC token, so its caller grants it too.
+    # The deploy job (below) asks for id-token: write, to log in to OpenBao and join the tailnet with GitHub's OIDC token, so its caller grants it too.
     permissions:
       contents: read
       id-token: write

@@ -145,8 +145,8 @@ clips' rows and files wait.
 To set it up on a homeserver (dev's, on the home server's `edge` network):
 
 1. Make two random tokens (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) and save them in
-   Vaultwarden's `countdown-server/dev` collection as the login items `MATRIX_AS_TOKEN` and `MATRIX_HS_TOKEN`
-   (`broker.env` in `secrets-map.json`).
+   OpenBao as the keys `as_token` and `hs_token` of `secret/countdown/dev/matrix` (`MATRIX_AS_TOKEN` and
+   `MATRIX_HS_TOKEN` of `broker.env` in `secrets-map.json`).
 2. As a homeserver admin, send this in the admin room (`#admins:vorkinn.org`), the tokens filled in:
 
    ````
@@ -435,7 +435,7 @@ server; Caddy, which only production runs, for arm64 only, and sqlite-web, which
 
 It also creates the GitHub Release for the tag, with generated notes. A release deploys to **dev** with no approval: starting the release is the
 decision. Production is never touched by a release; it gets a tag that has been through dev, by promotion (below). Both
-are the same deploy, `deploy-compose.yml`, which fetches the secrets from Vaultwarden (see Secrets) and deploys through the
+are the same deploy, `deploy-compose.yml`, which fetches the secrets from OpenBao (see Secrets) and deploys through the
 host's Docker daemon (below): every service, one job. The services are Caddy, the broker and its providers, Fluent Bit,
 VictoriaLogs, VictoriaMetrics and Redis, and where `EDGE_OWNED=true` (production) the edge: the Docker socket proxy,
 Tinyauth and Pocket ID, at the versions pinned in `docker-compose.yml`. Where `EDGE_OWNED=false` (dev) the edge profile is
@@ -471,7 +471,7 @@ with an older tag. Make compose changes in the repo: each deploy replaces what r
 **Deploying through the host's Docker daemon.** `deploy-compose.yml` (a release's `deploy (dev)` job, or Actions >
 Deploy compose > Run workflow with a release tag) deploys that release to dev without running anything on the host. Run by
 hand with `prod` it only plans: it pulls the images and prints what a deploy would do (which containers it would
-replace and which it would leave alone), changing no container and taking no backup. It fetches the secrets from Vaultwarden
+replace and which it would leave alone), changing no container and taking no backup. It fetches the secrets from OpenBao
 onto the runner, stages the compose file, settings and `.env` in `/opt/countdown-server` there (a fixed path, so
 Compose's config hashes, and with them the services pinned upstream (Redis, Tinyauth, Pocket ID), don't change between
 deploys; nothing on the host is read through it), and `scripts/deploy-context.sh` runs `docker compose` against the host
@@ -507,32 +507,33 @@ Nothing is installed on the host but Docker.
     `countdown.build`) are CNAMEs to `home.vorkinn.org`; home-stack's Caddy gets their certificates one by one through its
     Cloudflare DNS challenge (its token covers every zone in the account).
 - **The host** needs Docker Compose v2 (`sudo apt install docker-compose-v2`), and `curl`.
-- **Before the first promotion,** the `countdown-server/prod` collection in Vaultwarden has to hold the production
-  secrets (see Secrets below).
+- **Before the first promotion,** OpenBao's `secret/countdown/prod/...` paths have to hold the production secrets (see
+  Secrets below).
 
 ### Secrets
 
-Every secret is a login item in [Vaultwarden](https://vault.vorkinn.org), named by its bare variable (`REDIS_PASSWORD`)
-with the value as its password, in the collection `countdown-server/dev` or `countdown-server/prod`. The same name in the
-two collections is two items, one per environment; an item that several projects share is put in each one's collection. `secrets-map.json` says which item fills which variable of which `.env` file (`broker.env`,
-`caddy.env` (the log ingest token), `redis.env` and, where this repo runs the edge, `tinyauth.env` and `pocket-id.env`);
-`.env.example` lists the broker's for local development. Settings that aren't secret are in `config/<environment>.env`
-and `docker-compose.yml`. Pocket ID's API key for the sign-up flow reaches the broker as `POCKET_ID_API_KEY`, with
-`POCKET_ID_COUNTDOWN_GROUP_ID` (both in `broker.env`) and `POCKET_ID_URL` (a setting).
+Every secret is in [OpenBao](https://openbao.vorkinn.org), as a key of a KV v2 secret under `secret/`, laid out by
+domain rather than by repository: `countdown/dev/...` and `countdown/prod/...` for one environment's, `countdown/...`
+for what both share (Spotify, TfL), and `infra/...` for what other projects share too. cloud-stack's
+`openbao/mapping.tsv` is the layout, and which role reads each path. `secrets-map.json` says which `<path>#<key>` fills
+which variable of which `.env` file (`broker.env`, `caddy.env` (the log ingest token), `redis.env` and, where this repo
+runs the edge, `tinyauth.env` and `pocket-id.env`); `.env.example` lists the broker's for local development. Settings
+that aren't secret are in `config/<environment>.env` and `docker-compose.yml`. Pocket ID's API key for the sign-up flow
+reaches the broker as `POCKET_ID_API_KEY`, with `POCKET_ID_COUNTDOWN_GROUP_ID` (both in `broker.env`) and
+`POCKET_ID_URL` (a setting).
 
-On every deploy, `deploy-compose.yml` runs the shared action `nvorkinn/.github/actions/vaultwarden-secrets`, which logs in to Vaultwarden as the `deploy-bot` user (it
-can read only these two collections) and writes one `<name>.env` per file of `secrets-map.json`'s target, on the runner,
-where `deploy-context.sh` stages them next to the compose file for Compose to read as the services' `env_file`s. No
-secrets file is left on the host (the containers get the values as their environment). A deploy fails, before it changes anything, if Vaultwarden can't be reached or an item is
-missing. So Vaultwarden has to be up to deploy (running services don't need it). The `dev` and `prod` environments each need the secrets `BW_CLIENTID`,
-`BW_CLIENTSECRET` (the bot's API key) and `BW_PASSWORD` (its master password, which `bw unlock` needs).
+On every deploy, `deploy-compose.yml` runs the shared action `nvorkinn/.github/actions/openbao-secrets`, which logs in
+to OpenBao with the job's GitHub OIDC token as the role `countdown-server-dev` or `countdown-server-prod`. Each role is
+bound to this repository and its GitHub environment, and reads only its own paths, so a dev job can't read production's
+secrets. The action writes one `<name>.env` per file of `secrets-map.json`'s target, on the runner, where
+`deploy-context.sh` stages them next to the compose file for Compose to read as the services' `env_file`s. No secrets
+file is left on the host (the containers get the values as their environment). A deploy fails, before it changes
+anything, if OpenBao can't be reached or a path or key is missing. So OpenBao has to be up to deploy (running services
+don't need it). No GitHub secret is involved: the job only needs `id-token: write`.
 
-The action pins the Bitwarden CLI and always logs in with one fixed device id (the CLI would otherwise invent a new one each
-run, and Vaultwarden emails every new device). The countdown repository fetches its secrets the same way, from its own
-map and its `countdown/<target>` collections.
-
-To change a secret, edit its item in Vaultwarden and deploy; to add one, create the item, add its name to `secrets-map.json`
-under the file it belongs in.
+To change a secret, write the new value to its path in OpenBao and deploy. To add one, add it to cloud-stack's
+`openbao/mapping.tsv` with this repository's role as a reader, run its `configure.sh`, write the value, and add
+`"<VARIABLE>": "<path>#<key>"` to `secrets-map.json` under the file it belongs in.
 
 ### Settings
 
@@ -637,9 +638,9 @@ locks everyone out. Tinyauth is at `tauth.<domain>` (`TAUTH_HOST`).
 1. Open `https://id.<domain>/setup` and create the admin account with a passkey.
 2. Create the groups `admins` and `countdown`; add yourself to both.
 3. Create an OIDC client for Tinyauth with the callback URL `https://tauth.<domain>/api/oauth/callback/pocketid`; its id
-   and secret go in Vaultwarden, as the `tinyauth.env` items of `secrets-map.json`. Restart Tinyauth.
+   and secret go in OpenBao, at the `tinyauth.env` paths of `secrets-map.json`. Restart Tinyauth.
 4. Create an API key (Settings > Admin > API Keys) and note the `countdown` group's id: they go in
-   Vaultwarden, as the `broker.env` items `POCKET_ID_API_KEY` and `POCKET_ID_COUNTDOWN_GROUP_ID`.
+   OpenBao, at the `broker.env` paths of `POCKET_ID_API_KEY` and `POCKET_ID_COUNTDOWN_GROUP_ID`.
 
 `ENCRYPTION_KEY` (`pocket-id.env`) is generated once and never changed.
 

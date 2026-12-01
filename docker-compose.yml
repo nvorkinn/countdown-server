@@ -60,7 +60,7 @@ services:
     command: ["gunicorn", "--bind", "0.0.0.0:5000", "wsgi:app"]
     volumes:
       - broker_data:/app/data
-    # Fetched from Vaultwarden by the deploy workflow, as are the other services' env_files.
+    # Fetched from OpenBao by the deploy workflow, as are the other services' env_files.
     env_file:
       - broker.env
       - redis.env
@@ -524,7 +524,7 @@ services:
 
   # Tinyauth: the login in front of the protected routes, with Pocket ID as its only provider (no local users). Upstream's
   # image, pinned here and bumped by hand. Its labels define the `countdown_auth` snippet every protected route imports.
-  # the Vaultwarden items for tinyauth.env (secrets-map.json) have the OIDC client's id and secret from Pocket ID.
+  # the OpenBao paths for tinyauth.env (secrets-map.json) have the OIDC client's id and secret from Pocket ID.
   countdown-tinyauth:
     image: ghcr.io/tinyauthapp/tinyauth:v5.2.0
     container_name: countdown-tinyauth
@@ -559,7 +559,7 @@ services:
       caddy_1.reverse_proxy: "{{upstreams 3000}}"
 
   # Pocket ID: the passkey-only identity provider, at ID_HOST. Its hostname is permanent: passkeys are bound to it, so
-  # changing it locks everyone out. ENCRYPTION_KEY is in Vaultwarden (pocket-id.env in secrets-map.json). The pocket_id_data
+  # changing it locks everyone out. ENCRYPTION_KEY is in OpenBao (pocket-id.env in secrets-map.json). The pocket_id_data
   # volume (SQLite database, keys, uploads) holds every user and passkey: deploy-context.sh backs it up before each
   # deploy; copy those off the host.
   countdown-pocket-id:

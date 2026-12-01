@@ -3,7 +3,7 @@ name: Deploy compose
 # Shown on the GitHub dashboard among the running releases.
 # dashboard: release
 
-# Deploys a release to a host through its Docker daemon (DOCKER_HOST=ssh://...): the secrets are fetched from Vaultwarden
+# Deploys a release to a host through its Docker daemon (DOCKER_HOST=ssh://...): the secrets are fetched from OpenBao
 # onto the runner and stay there with the compose file and the settings, and scripts/deploy-context.sh drives the daemon
 # over SSH, so nothing is installed or run on the host. One job deploys every service (no matrix, so no locks and no
 # max-parallel). Called by release.yml (dev), and run by hand to deploy or re-deploy a tag to dev. By hand, production
@@ -13,7 +13,7 @@ on:
   workflow_call:
     inputs:
       environment:
-        description: The GitHub environment holding the host's DEPLOY_* and BW_* secrets, dev or prod.
+        description: The GitHub environment holding the host's DEPLOY_* secrets, dev or prod. Its name is also the OpenBao role's.
         type: string
         required: true
       tag:
@@ -60,7 +60,7 @@ jobs:
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
-      id-token: write # Tailscale's federated identity, below
+      id-token: write # GitHub's OIDC token: OpenBao's login and Tailscale's federated identity, below
     concurrency:
       group: deploy-compose-${{ inputs.environment }}
       cancel-in-progress: false
@@ -124,16 +124,15 @@ jobs:
           CONFIG
           sed -i 's/^          //' ~/.ssh/config
 
-      # The shared action: secrets-map.json says what this target needs, and the items are in its collection.
-      - name: Fetch the secrets from Vaultwarden
-        uses: nvorkinn/.github/actions/vaultwarden-secrets@841bc47471ecb951c882314121439d0318e0c2d0 # v1.2.0
+      # The shared action: secrets-map.json says what this target needs and where each value is in OpenBao. It logs in
+      # with the job's OIDC token as the target's role, which is bound to this repository and the job's environment
+      # (cloud-stack's openbao/roles.json), so dev's role can't read production's paths.
+      - name: Fetch the secrets from OpenBao
+        uses: nvorkinn/.github/actions/openbao-secrets@ecee86dd12d03508f11284fde0ec2f5402551328 # v1.5.0
         with:
           map: secrets-map.json
           target: ${{ env.TARGET }}
-          collection: countdown-server/${{ env.TARGET }}
-          bw-clientid: ${{ secrets.BW_CLIENTID }}
-          bw-clientsecret: ${{ secrets.BW_CLIENTSECRET }}
-          bw-password: ${{ secrets.BW_PASSWORD }}
+          role: countdown-server-${{ env.TARGET }}
 
       - name: ${{ inputs.dry_run && 'Plan' || 'Deploy' }} through the host's Docker daemon
         run: |

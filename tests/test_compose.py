@@ -7,7 +7,7 @@ import yaml
 
 ROOT = Path(__file__).parent.parent
 COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
-# What the deploy writes into each secrets file, per target: the Vaultwarden items it fetches.
+# What the deploy writes into each secrets file, per target: the OpenBao values it fetches.
 SECRETS_MAP = json.loads((ROOT / "secrets-map.json").read_text())
 # What broker.create_app() cannot start without: config.load() reads each of these with os.environ[...].
 REQUIRED = re.findall(r'os\.environ\["(\w+)"\]', (ROOT / "broker" / "config.py").read_text())

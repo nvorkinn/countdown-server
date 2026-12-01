@@ -103,14 +103,14 @@ jobs:
     steps:
       - run: echo "Approved"
 
-  # Production, through the host's Docker daemon (deploy-compose.yml): one job fetches the secrets from Vaultwarden and
+  # Production, through the host's Docker daemon (deploy-compose.yml): one job fetches the secrets from OpenBao and
   # deploys the edge (the Docker socket proxy, Tinyauth and Pocket ID, before Caddy, which needs the proxy) and every
   # service, in the production environment, which holds the host's secrets and has no reviewers of its own.
   deploy:
     name: deploy (prod)
     needs: [check, approve]
     uses: ./.github/workflows/deploy-compose.yml
-    # The deploy job (below) asks for id-token: write, to join the tailnet with GitHub's OIDC token, so its caller grants it too.
+    # The deploy job (below) asks for id-token: write, to log in to OpenBao and join the tailnet with GitHub's OIDC token, so its caller grants it too.
     permissions:
       contents: read
       id-token: write
