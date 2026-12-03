@@ -29,7 +29,7 @@ FROM fetch AS mta
 ARG MTA_VERSION
 RUN python /fetch_geodata.py mta /geodata
 
-FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
 
 # The Python .python-version pins, which the tests run on (Dependabot leaves its minor version alone).
 FROM python:3.14-slim
