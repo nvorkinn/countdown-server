@@ -9,6 +9,9 @@ RUN xcaddy build --with github.com/lucaslorentz/caddy-docker-proxy/v2@v2.13.1 \
     --replace golang.org/x/net=golang.org/x/net@v0.62.0
 
 FROM caddy:2.11.9-alpine
+# Alpine's security fixes the base image hasn't been rebuilt on yet (busybox CVE-2026-140044, openssl CVE-2026-107494
+# and CVE-2026-124709).
+RUN apk upgrade --no-cache
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 
 # caddy as the entrypoint, like the other infra images, so CI's check is just `docker run --rm <image> <args>`. The

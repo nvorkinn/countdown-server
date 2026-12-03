@@ -1,5 +1,9 @@
 FROM victoriametrics/victoria-metrics:v1.157.0
 
+# Alpine's security fixes the base image hasn't been rebuilt on yet (busybox CVE-2026-140044, openssl CVE-2026-107494
+# and CVE-2026-124709).
+RUN apk upgrade --no-cache
+
 # The vmui dashboards (its Dashboards tab), read from here each time the page loads.
 COPY dashboards/ /vmui-dashboards/
 
