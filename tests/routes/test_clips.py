@@ -320,8 +320,9 @@ def test_the_inbox_is_newest_first_as_the_contracts(app, client, homeserver, mon
                 .values(id=clip["id"], sent_at=datetime.fromisoformat(clip["sent_at"]))
             )
         db.session.commit()
-    assert client.post(f"{URL}/{expected[1]['id']}/heard", headers=_auth()).status_code == 204
+    # The example's clock, before the heard call too: by the wall clock its clips are past RETENTION.
     monkeypatch.setattr(clips, "datetime", _frozen(now))
+    assert client.post(f"{URL}/{expected[1]['id']}/heard", headers=_auth()).status_code == 204
 
     response = client.get(URL, headers=_auth())
 
