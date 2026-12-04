@@ -13,6 +13,19 @@
   "pre-commit": {
     enabled: true,
   },
+  customManagers: [
+    {
+      // Terraform is pinned twice: required_version in infra/cloudflare/versions.tf, which Renovate's terraform manager
+      // finds, and TF_VERSION in cloudflare.yml, which it doesn't. This one bumps TF_VERSION, from the same releases as
+      // required_version, so both move in the same PR.
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/workflows/cloudflare\\.yml$/"],
+      matchStrings: ["\\n\\s+TF_VERSION: (?<currentValue>\\S+)\\n"],
+      depNameTemplate: "hashicorp/terraform",
+      datasourceTemplate: "github-releases",
+      extractVersionTemplate: "^v(?<version>.*)$",
+    },
+  ],
   packageRules: [
     {
       matchPackageNames: ["*"],
