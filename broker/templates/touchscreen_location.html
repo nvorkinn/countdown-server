@@ -80,7 +80,7 @@
 
 {% elif view == "stops" %}
 <div class="step">
-    <h2 class="lead">The touchscreen can show live {{ "subway" if subway else "bus and Tube" }} times</h2>
+    <h2 class="lead">The touchscreen can show live {{ "subway" if subway else "Metro" if lametro else "bus and Tube" }} times</h2>
     <p class="note">Tap the stops you use most.</p>
     <form class="stops" method="POST" action="{{ url_for('setup_location.save', device_id=device_id) }}">
         <input type="hidden" name="postcode" value="{{ place.postcode }}">
@@ -94,7 +94,7 @@
             <span class="stop-name">{{ stop.name }}</span>
             <span class="stop-lines">
                 {% for line in stop.lines %}
-                <span class="chip{% if subway %} is-bullet{% endif %}" style="background: {{ line.colours[0] }}; color: {{ line.colours[1] }}">{{ line.name }}</span>
+                <span class="chip{% if stop.bullets %} is-bullet{% endif %}" style="background: {{ line.colours[0] }}; color: {{ line.colours[1] }}">{{ line.name }}</span>
                 {% endfor %}
             </span>
             <span class="stop-distance">{{ stop.distance }}</span>
@@ -106,10 +106,10 @@
         {% for stop in bus_stops %}
         <label class="stop">
             <input type="checkbox" name="stop" value="{{ stop.id }}">
-            <span class="stop-name">{% if stop.letter %}<span class="stop-letter">{{ stop.letter }}</span>{% endif %}{{ stop.name }}</span>
+            <span class="stop-name">{% if stop.letter %}<span class="stop-letter{% if stop.plain %} is-plain{% endif %}">{{ stop.letter }}</span>{% endif %}{{ stop.name }}</span>
             <span class="stop-lines">
                 {% for route in stop.routes %}
-                <span class="chip is-bus">{{ route }}</span>
+                <span class="chip {{ 'is-plain' if stop.plain else 'is-bus' }}">{{ route }}</span>
                 {% endfor %}
                 {% if stop.more_routes %}<span class="chip is-more">+{{ stop.more_routes }}</span>{% endif %}
             </span>
@@ -117,6 +117,8 @@
         </label>
         {% endfor %}
         {% endif %}
+        {#- Metro's terms: its data credited where its stops are shown. #}
+        {% if lametro %}<p class="note credit">Data: LA Metro</p>{% endif %}
         <button type="submit" class="button">Continue</button>
     </form>
 </div>

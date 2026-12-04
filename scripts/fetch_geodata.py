@@ -1,16 +1,18 @@
-"""Download the place data the settings and setup pages use: weather places, US ZIP codes and New York's subway.
+"""Download the place data the settings and setup pages use: weather places, US ZIP codes, New York's and LA's stops.
 
 The files land in the given directory and are read by broker/services/geoip.py (the IP database and the
-places), broker/services/us_zips.py (the ZIP codes) and broker/clients/mta.py (the subway's stations). Run
+places), broker/services/us_zips.py (the ZIP codes), broker/clients/mta.py (the subway's stations) and
+broker/clients/lametro.py (LA Metro's rail stations and bus stops). Run
 when the image is built; standard library only, as it runs before the app's dependencies are installed.
 
     fetch_geodata.py versions            each file's version, as `dbip=...`, `places=...`, `zctas=...`,
-                                         `zcta_shapes=...` and `mta=...` lines
+                                         `zcta_shapes=...`, `mta=...` and `lametro=...` lines
     fetch_geodata.py dbip DIR [VERSION]  the DB-IP database (VERSION, from `versions`, names its month)
     fetch_geodata.py places DIR          the GeoNames places
     fetch_geodata.py zctas DIR           the US Census ZIP Code Tabulation Areas' centres, counties and land
     fetch_geodata.py zcta_shapes DIR     the ZIP Code Tabulation Areas' boundaries
     fetch_geodata.py mta DIR             MTA New York City Transit's subway stations and lines
+    fetch_geodata.py lametro DIR         LA Metro's rail stations and bus stops, and their lines
 
 A version is the month and ETag of the file on the server, read with a HEAD request. The release and
 test builds pass them in as build args, so the image's build cache keeps each file until it changes on
@@ -31,12 +33,19 @@ the server: DB-IP's about once a month, GeoNames' daily.
 - mta_stations.tsv and mta_routes.tsv: the subway's stations from MTA's static GTFS, each as its parent
   stop id, name, latitude, longitude and the route ids of the trips stopping there; and each route as its
   id, short name, colour and text colour (https://new.mta.info/developers).
+- lametro_rail.tsv and lametro_bus.tsv: LA Metro's rail stations and bus stops from its static GTFS
+  (https://developer.metro.net; Metro is to be credited as the source). A rail station (a GTFS parent station)
+  is its stop id, name, latitude, longitude and its lines' letters ("A,E"); a bus stop (one side of a street)
+  its stop id, name, latitude, longitude, its lines' names ("2,4,754") and the way its buses leave it (N, E, S
+  or W; empty if they go every way), which tells apart two stops of one name. About 650 kB, from 24 MB of
+  downloads.
 """
 
 import csv
 import gzip
 import io
 import itertools
+import math
 import re
 import shutil
 import struct
@@ -69,6 +78,12 @@ POLYGON = 5
 VARINT_MORE = 0x80
 # Where web.mta.info/developers/data/nyct/subway/google_transit.zip redirects, over HTTPS.
 MTA_GTFS_URL = "https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip"
+LAMETRO_RAIL_URL = "https://gitlab.com/LACMTA/gtfs_rail/raw/master/gtfs_rail.zip"
+LAMETRO_BUS_URL = "https://gitlab.com/LACMTA/gtfs_bus/raw/master/gtfs_bus.zip"
+# LA Metro's rail lines by GTFS route id: their routes have no short name, only "Metro A Line".
+LAMETRO_RAIL_LETTERS = {"801": "A", "802": "B", "803": "C", "804": "E", "805": "D", "807": "K"}
+# A bus stop's buses go one way if the mean of their directions is at least this long (1 if they all go one way).
+LAMETRO_ONE_WAY = 0.5
 
 # Parts of a bigger place (PPLX, e.g. a London neighbourhood), and places that are historical,
 # abandoned or destroyed: none of them is what someone would call where they live.
@@ -133,6 +148,11 @@ def zcta_shapes_version() -> str:
 def mta_version() -> str:
     """Return the subway's static GTFS's ETag."""
     return _etag(MTA_GTFS_URL) or "unknown"
+
+
+def lametro_version() -> str:
+    """Return LA Metro's static GTFS's ETags, the rail's then the bus's."""
+    return f"{_etag(LAMETRO_RAIL_URL) or 'unknown'}.{_etag(LAMETRO_BUS_URL) or 'unknown'}"
 
 
 def fetch_dbip(out: Path, now: datetime | None = None, version: str = "") -> None:
@@ -373,6 +393,141 @@ def fetch_mta(out: Path) -> None:
     print(f"MTA: {len(station_rows)} stations, {len(route_rows)} routes")
 
 
+def _lametro_line(route: dict[str, str]) -> str:
+    """Return the name LA Metro shows for a route: its short name ("754", "10/48"), its letter for a lettered line.
+
+    The G and J Lines (buses on their own roads) have none, only "Metro G Line (Orange) 901"; a game day's express
+    has a long one ("LAX / Metro Transit Center -  SoFi Stadium Express"), cut to what it is ("SoFi Stadium Express").
+    """
+    if route["route_id"] in LAMETRO_RAIL_LETTERS:
+        return LAMETRO_RAIL_LETTERS[route["route_id"]]
+    name = " ".join((route.get("route_short_name") or "").split())
+    if not name and (letter := re.search(r"\b([A-Z]) Line\b", route.get("route_long_name") or "")):
+        return letter[1]
+    return name.rsplit(" - ", 1)[-1] or route["route_id"].split("-")[0]
+
+
+def _natural(name: str) -> tuple[int, str]:
+    """Sort lines as people read them: 2, 4, 10/48, 754, then lettered and named ones."""
+    number = re.match(r"\d+", name)
+    return (int(number[0]), name) if number else (1_000_000, name)
+
+
+def lametro_rail_from_gtfs(archive: zipfile.ZipFile) -> list[tuple[str, ...]]:
+    """Return LA Metro's rail stations from its rail GTFS, as lametro_rail.tsv's rows.
+
+    A station is a stop of location_type 1 (a parent station, "80122S"), with the letters of every line whose trips
+    stop at its platforms, in alphabetical order.
+    """
+    line_of_route = {route["route_id"]: _lametro_line(route) for route in _csv(archive, "routes.txt")}
+    line_of_trip = {trip["trip_id"]: line_of_route.get(trip["route_id"]) for trip in _csv(archive, "trips.txt")}
+    stations: dict[str, dict[str, str]] = {}
+    parent_of: dict[str, str] = {}
+    for stop in _csv(archive, "stops.txt"):
+        if stop.get("location_type") == "1":
+            stations[stop["stop_id"]] = stop
+        elif stop.get("parent_station"):
+            parent_of[stop["stop_id"]] = stop["parent_station"]
+    served: dict[str, set[str]] = {station: set() for station in stations}
+    for stop_time in _csv(archive, "stop_times.txt"):
+        station = parent_of.get(stop_time["stop_id"], stop_time["stop_id"])
+        line = line_of_trip.get(stop_time["trip_id"])
+        if line is not None and station in served:
+            served[station].add(line)
+    return [
+        (
+            station_id,
+            " ".join(stop["stop_name"].split()),
+            stop["stop_lat"].strip(),
+            stop["stop_lon"].strip(),
+            ",".join(sorted(served[station_id])),
+        )
+        for station_id, stop in stations.items()
+    ]
+
+
+def _direction(here: dict[str, str], there: dict[str, str]) -> tuple[float, float] | None:
+    """Return the unit vector (east, north) from one stop to another, or None if they are in the same place."""
+    latitude = math.radians(float(here["stop_lat"]))
+    east = (float(there["stop_lon"]) - float(here["stop_lon"])) * math.cos(latitude)
+    north = float(there["stop_lat"]) - float(here["stop_lat"])
+    length = math.hypot(east, north)
+    return (east / length, north / length) if length else None
+
+
+def _heading(steps: list[tuple[float, float]]) -> str:
+    """Return the compass point (N, E, S or W) nearest the mean of directions (east, north), or "" for no one way."""
+    if not steps:
+        return ""
+    east, north = sum(e for e, _ in steps) / len(steps), sum(n for _, n in steps) / len(steps)
+    if math.hypot(east, north) < LAMETRO_ONE_WAY:
+        return ""
+    return "NESW"[round(math.degrees(math.atan2(east, north)) / 90) % 4]
+
+
+def lametro_bus_from_gtfs(archive: zipfile.ZipFile) -> list[tuple[str, ...]]:
+    """Return LA Metro's bus stops from its bus GTFS, as lametro_bus.tsv's rows: each stop some trip stops at.
+
+    A stop has the names of the lines whose trips stop there, in number order, and the way they leave it: the mean of
+    the directions to each trip's next stop (from the one before, at its last), a trip for each route's shape, as a
+    compass point.
+    """
+    routes = {route["route_id"]: _lametro_line(route) for route in _csv(archive, "routes.txt")}
+    line_of_trip: dict[str, str] = {}
+    # A trip of each route's shape: every trip of that shape stops at its stops, in its order.
+    shapes: set[tuple[str, str]] = set()
+    sampled: set[str] = set()
+    for trip in _csv(archive, "trips.txt"):
+        line_of_trip[trip["trip_id"]] = routes.get(trip["route_id"], trip["route_id"].split("-")[0])
+        shape = (trip["route_id"], trip.get("shape_id") or trip["trip_id"])
+        if shape not in shapes:
+            shapes.add(shape)
+            sampled.add(trip["trip_id"])
+    stops = {stop["stop_id"]: stop for stop in _csv(archive, "stops.txt")}
+    lines: dict[str, set[str]] = {}
+    patterns: dict[str, list[tuple[int, str]]] = {}
+    for stop_time in _csv(archive, "stop_times.txt"):
+        if (line := line_of_trip.get(stop_time["trip_id"])) is not None:
+            lines.setdefault(stop_time["stop_id"], set()).add(line)
+        if stop_time["trip_id"] in sampled:
+            patterns.setdefault(stop_time["trip_id"], []).append(
+                (int(stop_time["stop_sequence"]), stop_time["stop_id"])
+            )
+    steps: dict[str, list[tuple[float, float]]] = {}
+    for pattern in patterns.values():
+        ids = [stop_id for _, stop_id in sorted(pattern) if stop_id in stops]
+        for index, stop_id in enumerate(ids):
+            here, there = (stop_id, ids[index + 1]) if index + 1 < len(ids) else (ids[index - 1], stop_id)
+            if (step := _direction(stops[here], stops[there])) is not None:
+                steps.setdefault(stop_id, []).append(step)
+    return [
+        (
+            stop_id,
+            " ".join(stop["stop_name"].split()),
+            stop["stop_lat"].strip(),
+            stop["stop_lon"].strip(),
+            ",".join(sorted(lines[stop_id], key=_natural)),
+            _heading(steps.get(stop_id, [])),
+        )
+        for stop_id, stop in stops.items()
+        if stop_id in lines
+    ]
+
+
+def fetch_lametro(out: Path) -> None:
+    """Download LA Metro's rail and bus GTFS and write its stations and stops to `out`."""
+    for url, name, rows_of in (
+        (LAMETRO_RAIL_URL, "lametro_rail.tsv", lametro_rail_from_gtfs),
+        (LAMETRO_BUS_URL, "lametro_bus.tsv", lametro_bus_from_gtfs),
+    ):
+        with _open(url) as response:
+            archive = zipfile.ZipFile(io.BytesIO(response.read()))
+        rows = rows_of(archive)
+        with (out / name).open("w", encoding="utf-8") as f:
+            f.writelines("\t".join(row) + "\n" for row in rows)
+        print(f"LA Metro: {len(rows)} in {name}")
+
+
 def main(args: list[str]) -> None:
     """Run the command `args` names (see the module's docstring)."""
     match args:
@@ -382,6 +537,7 @@ def main(args: list[str]) -> None:
             print(f"zctas={zctas_version()}")
             print(f"zcta_shapes={zcta_shapes_version()}")
             print(f"mta={mta_version()}")
+            print(f"lametro={lametro_version()}")
         case ["dbip", directory, *version] if len(version) <= 1:
             out = Path(directory)
             out.mkdir(parents=True, exist_ok=True)
@@ -390,10 +546,16 @@ def main(args: list[str]) -> None:
             out = Path(directory)
             out.mkdir(parents=True, exist_ok=True)
             fetch_places(out)
-        case ["zctas" | "zcta_shapes" | "mta" as kind, directory]:
+        case ["zctas" | "zcta_shapes" | "mta" | "lametro" as kind, directory]:
             out = Path(directory)
             out.mkdir(parents=True, exist_ok=True)
-            {"zctas": fetch_zctas, "zcta_shapes": fetch_zcta_shapes, "mta": fetch_mta}[kind](out)
+            fetches = {
+                "zctas": fetch_zctas,
+                "zcta_shapes": fetch_zcta_shapes,
+                "mta": fetch_mta,
+                "lametro": fetch_lametro,
+            }
+            fetches[kind](out)
         case _:
             raise SystemExit(__doc__)
 

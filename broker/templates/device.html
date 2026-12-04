@@ -260,7 +260,8 @@
         if (!e.target.closest('#placeResults') && e.target !== placeInput) hidePlaceResults();
     });
 
-    // A stop's icon by mode: the modes with a fixed icon; buses (and coaches) show their stop letter.
+    // A stop's icon by its source and mode, else by mode: the modes with a fixed icon; buses (and coaches) show their
+    // stop letter.
     const MODE_ICONS = {{ MODE_ICONS | tojson }};
 
     function escapeHtml(text) {
@@ -270,7 +271,7 @@
     }
 
     function modeIcon(stop) {
-        const icon = MODE_ICONS[stop.mode];
+        const icon = MODE_ICONS[`${stop.source}:${stop.mode}`] || MODE_ICONS[stop.mode];
         const cls = icon ? icon[0] : 'bus';
         const label = icon ? icon[1] : (stop.letter || '🚌');
         return `<div class="mode-icon mode-${cls}">${escapeHtml(label)}</div>`;
@@ -348,7 +349,9 @@
                 </div>
                 <button type="button" class="btn-add" data-index="${index}">+ Add</button>
             </div>
-        `).join('');
+        `).join('') + (items.some(item => item.source === 'lametro')
+            // Metro's terms: its data credited where its stops are shown.
+            ? '<div class="search-credit">Data: LA Metro</div>' : '');
         searchResults.style.display = 'block';
     }
 

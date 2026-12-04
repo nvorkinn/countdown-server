@@ -29,6 +29,11 @@ FROM fetch AS mta
 ARG MTA_VERSION
 RUN python /fetch_geodata.py mta /geodata
 
+# Los Angeles's Metro Rail stations and bus stops (LA Metro's static GTFS): about 650 kB from 24 MB of downloads.
+FROM fetch AS lametro
+ARG LAMETRO_VERSION
+RUN python /fetch_geodata.py lametro /geodata
+
 FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
 
 # The Python .python-version pins, which the tests run on (Renovate leaves its minor version alone).
@@ -57,6 +62,7 @@ COPY --from=places /geodata/ geodata/
 COPY --from=zctas /geodata/ geodata/
 COPY --from=zcta_shapes /geodata/ geodata/
 COPY --from=mta /geodata/ geodata/
+COPY --from=lametro /geodata/ geodata/
 COPY broker/ broker/
 COPY wsgi.py gunicorn.conf.py ./
 

@@ -25,8 +25,8 @@ MOST_STATIONS = 3
 MOST_BUS_STOPS = 5
 # The most of a bus stop's routes shown, the rest counted ("+3").
 MOST_ROUTES = 6
-# The modes offered as stations: London's Tube and New York's subway.
-STATION_MODES = ("tube", "subway")
+# The modes offered as stations: London's Tube, New York's subway and Los Angeles's Metro Rail.
+STATION_MODES = ("tube", "subway", "metro")
 # How many stops one save takes: every one a page offers, and no more.
 MOST_STOPS = MOST_STATIONS + MOST_BUS_STOPS
 
@@ -79,9 +79,9 @@ def find_postcode(typed: str) -> Place | None:
 def stops_near(latitude: float, longitude: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return the stations and the bus stops near a position to offer, nearest first: (stations, bus stops).
 
-    At most MOST_STATIONS and MOST_BUS_STOPS, each as stops.near answers a stop: the Tube's or New York's subway's
-    stations. None of either outside TfL's area and New York, or when TfL can't be asked: the step goes on without
-    them.
+    At most MOST_STATIONS and MOST_BUS_STOPS, each as stops.near answers a stop: the Tube's, New York's subway's or
+    LA Metro's rail stations. None of either outside TfL's area, New York and Los Angeles, or when TfL can't be asked:
+    the step goes on without them.
     """
     try:
         near = stops.near(latitude, longitude)

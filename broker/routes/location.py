@@ -3,8 +3,8 @@
 The step runs on the owner's phone: the phone says where it is itself, and is answered the UK postcodes nearest that
 (/api/postcodes/near, from postcodes.io), or in the US the ZIP code it is in and then those nearest it
 (services/us_zips.py). The owner picks or types one (looked up here too), and then picks from the Tube stations and
-bus stops near it, or New York's subway stations. Positions and postcodes say where someone lives: none of them is
-logged.
+bus stops near it, or New York's subway stations, or LA Metro's rail stations and bus stops. Positions and postcodes
+say where someone lives: none of them is logged.
 """
 
 import math
@@ -155,9 +155,10 @@ def _lookup_zip(zip_code: str) -> ResponseReturnValue:
 @bp.get("/api/stops/near")
 @require_paired_device_or_user
 def stops_near() -> ResponseReturnValue:
-    """Return the stops near ?latitude=&longitude=, nearest first (NearbyStopResult each): London's or New York's.
+    """Return the stops near ?latitude=&longitude=, nearest first (NearbyStopResult each): London's, NY's or LA's.
 
-    [] outside TfL's area and New York; 400 for a position that isn't one, 502 with none if TfL couldn't be asked.
+    [] outside TfL's area, New York and Los Angeles; 400 for a position that isn't one, 502 with none if TfL couldn't be
+    asked.
     """
     try:
         position = _position(float(request.args.get("latitude", "")), float(request.args.get("longitude", "")))
