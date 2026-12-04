@@ -34,7 +34,7 @@ from flask import current_app
 
 from broker.db import db
 from broker.models import Device, DeviceConfig, GlowmarktCredentials, ParcelKey
-from broker.services import accounts, household_address, pace, pairing, stops, weather_place
+from broker.services import accounts, household_address, pace, pairing, stops, us_zips, weather_place
 from broker.services.postcodes import postcode_country
 
 if TYPE_CHECKING:
@@ -109,7 +109,7 @@ def build(config: DeviceConfig, *, pairing_code: str | None) -> ConfigResponse:
             clock_format=config.clock_format,
             language=config.language,
             # The clock's, which the touchscreen sets its own to: none while nothing says where it is.
-            timezone=timezone(country, stop_ids) if country is not None or stop_ids else None,
+            timezone=timezone(config.postcode, stop_ids) if country is not None or stop_ids else None,
             arrivals=arrivals,
             weather=weather,
             notice_board=notice_board,
@@ -146,7 +146,7 @@ def build(config: DeviceConfig, *, pairing_code: str | None) -> ConfigResponse:
         # broker's answers are (services/pace.py).
         interval=pace.RENDER_INTERVAL_S,
         language=config.language,
-        timezone=timezone(country, stop_ids),
+        timezone=timezone(config.postcode, stop_ids),
         format=config.format,
         # The weather design is only drawn on an HD screen (models.is_hd_screen); other screens ignore it. The layout
         # is None for the screen's default; a renderer draws a layout the screen's size doesn't have as its default
@@ -197,16 +197,33 @@ def for_store(device: Device) -> ConfigResponse | None:
     return build(device.config, pairing_code=None)
 
 
-# Each country's time zone, and each stop source's country. New York's is the only US one, for now: its subway's.
-TIME_ZONES = {"GB": "Europe/London", "NO": "Europe/Oslo", "US": "America/New_York"}
-SOURCE_COUNTRIES = {"tfl": "GB", "entur": "NO", "mta": "US"}
+# Each postcode country's time zone, and each stop source's. A US ZIP code's is where it is (us_zips.time_zone), so
+# the US's America/New_York is only for one that can't be placed. A screen with stops and no postcode is in its first
+# stop's city: a US source has that city's zone.
+COUNTRY_ZONES = {"GB": "Europe/London", "NO": "Europe/Oslo", "US": "America/New_York"}
+SOURCE_ZONES = {"tfl": "Europe/London", "entur": "Europe/Oslo", "mta": "America/New_York"}
 
 
-def timezone(country: str | None, stop_ids: list[str]) -> str:
-    """Return the screen's time zone: its postcode's country's, or, without a postcode, its first stop's."""
+def timezone(postcode: str, stop_ids: list[str]) -> str:
+    """Return the screen's IANA time zone: its postcode's, or, without a postcode, its first stop's, else London's.
+
+    A US ZIP code's is the zone its centre is in; one that can't be placed (or a failed lookup) is New York's.
+    """
+    country = postcode_country(postcode)
+    if country == "US" and (zone := _zip_zone(postcode)) is not None:
+        return zone
     if country is None and stop_ids:
-        country = SOURCE_COUNTRIES[stops.source_of(stop_ids[0])]
-    return TIME_ZONES.get(country or "GB", TIME_ZONES["GB"])
+        return SOURCE_ZONES[stops.source_of(stop_ids[0])]
+    return COUNTRY_ZONES[country or "GB"]
+
+
+def _zip_zone(zip_code: str) -> str | None:
+    """Return a ZIP code's time zone, or None if it can't be found: the config is built all the same."""
+    try:
+        return us_zips.time_zone(zip_code)
+    except Exception as error:  # noqa: BLE001 -- a config without the ZIP code's zone is still built
+        current_app.logger.warning("Couldn't find a ZIP code's time zone: %s", type(error).__name__)  # not which
+        return None
 
 
 def _glowmarkt_enabled(creds: GlowmarktCredentials | None) -> bool:

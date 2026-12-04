@@ -5,6 +5,7 @@ scripts/fetch_geodata.py writes them.
 """
 
 import logging
+from unittest.mock import patch
 
 import pytest
 import responses
@@ -13,7 +14,7 @@ from countdown_api.models import NearbyPostcode, NearbyStopResult, Postcode
 from broker.clients.zippopotam import LOOKUP_URL
 from broker.db import db
 from broker.models import DeviceConfig
-from broker.services import renderer_config
+from broker.services import renderer_config, us_zips
 from tests import new_york
 from tests.routes.test_touchscreen_setup_location import _html, _url
 from tests.routes.test_touchscreen_setup_status import _following, _key_saved, _report
@@ -175,8 +176,29 @@ def test_a_setups_save_in_new_york_saves_the_zip_code_and_its_stations(app, clie
 
 
 @pytest.mark.parametrize(
-    ("country", "stop_ids", "zone"),
-    [("US", [], "America/New_York"), (None, ["MTA:127"], "America/New_York"), (None, [], "Europe/London")],
+    ("postcode", "stop_ids", "zone"),
+    [
+        ("10036", [], "America/New_York"),
+        ("90012", ["MTA:127"], "America/Los_Angeles"),
+        ("", ["MTA:127"], "America/New_York"),
+        ("", [], "Europe/London"),
+    ],
 )
-def test_new_york_keeps_new_yorks_time(country, stop_ids, zone):
-    assert renderer_config.timezone(country, stop_ids) == zone
+def test_a_us_screen_keeps_its_zip_codes_time(app, tmp_path, postcode, stop_ids, zone):
+    app.config["GEODATA_DIR"] = str(new_york.write(tmp_path))
+    with app.app_context():
+        assert renderer_config.timezone(postcode, stop_ids) == zone
+
+
+def test_without_the_zip_code_data_a_us_screen_keeps_new_yorks_time(app, tmp_path):
+    app.config["GEODATA_DIR"] = str(tmp_path)
+    with app.app_context():
+        assert renderer_config.timezone("90012", []) == "America/New_York"
+
+
+def test_a_failed_zip_code_zone_lookup_keeps_new_yorks_time_and_the_config(app, tmp_path, caplog):
+    app.config["GEODATA_DIR"] = str(new_york.write(tmp_path))
+    with app.app_context(), patch.object(us_zips, "time_zone", side_effect=OSError):
+        assert renderer_config.timezone("90012", []) == "America/New_York"
+    assert "Couldn't find a ZIP code's time zone: OSError" in caplog.text
+    assert "90012" not in caplog.text

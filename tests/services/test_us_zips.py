@@ -1,4 +1,4 @@
-"""The US ZIP codes near a position, and a ZIP code's county, from the Census's ZCTAs (tests/new_york.py's)."""
+"""The US ZIP codes near a position, and a ZIP code's county and time zone, from tests/new_york.py's ZCTAs."""
 
 from pathlib import Path
 
@@ -69,12 +69,28 @@ def test_a_zip_codes_county_is_the_censuss(zctas):
     assert us_zips.county("99999") is None
 
 
+@pytest.mark.parametrize(
+    ("zip_code", "zone"),
+    [
+        ("10036", "America/New_York"),
+        ("90012", "America/Los_Angeles"),
+        ("60601", "America/Chicago"),
+        ("80202", "America/Denver"),
+        ("85004", "America/Phoenix"),
+        ("99999", None),
+    ],
+)
+def test_a_zip_codes_time_zone_is_where_its_centre_is(zctas, zip_code, zone):
+    assert us_zips.time_zone(zip_code) == zone
+
+
 def test_without_the_data_there_are_no_zip_codes(app, tmp_path):
     app.config["GEODATA_DIR"] = str(tmp_path)
     with app.app_context():
         assert us_zips.nearest(*new_york.TIMES_SQUARE, radius=2000, limit=10) == []
         assert us_zips.containing(*new_york.TIMES_SQUARE) is None
         assert us_zips.county("10036") is None
+        assert us_zips.time_zone("10036") is None
 
 
 @pytest.mark.parametrize(

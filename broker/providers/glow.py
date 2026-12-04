@@ -29,7 +29,6 @@ from broker.db import db
 from broker.models import Device, DeviceConfig, GlowmarktCredentials
 from broker.providers import loop
 from broker.providers.loop import ProviderLoop
-from broker.services.postcodes import postcode_country
 from broker.services.renderer_config import timezone
 
 if TYPE_CHECKING:
@@ -91,7 +90,7 @@ def accounts() -> list[Account]:
                 continue
             if sign_in is None:
                 continue
-            zone = timezone(postcode_country(config.postcode), config.tfl_stop_ids)
+            zone = timezone(config.postcode, config.tfl_stop_ids)
             found.append(Account(config.device_id, *sign_in, zone))
         return found
     finally:
