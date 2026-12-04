@@ -23,6 +23,9 @@ dependencies = [
     # The store contract: the vendor/countdown-api submodule (see [tool.uv.sources]).
     "countdown-api",    # Validates the providers' stored values against the contract's models (broker/services/panels.py).
     "pydantic",
+    # A US screen's time zone from where its ZIP code is (broker/services/us_zips.py): offline, with abi3 wheels for
+    # both hosts' architectures and no dependencies.
+    "tzfpy",
 ]
 
 [dependency-groups]

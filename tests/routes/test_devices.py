@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from broker.db import db
 from broker.models import Device, DeviceConfig, GitHubToken, GlowmarktCredentials, PairingCode, ParcelKey
 from broker.services import pairing, renderer_config
+from tests import new_york
 from tests.conftest import account_of
 
 
@@ -275,13 +276,21 @@ def test_the_config_gives_each_stop_its_source(app, client, register_device):
         ("0150", ["490000254W"], "NO", "Europe/Oslo"),
         ("SW1A 1AA", ["NSR:StopPlace:58366"], "GB", "Europe/London"),
         ("", ["NSR:StopPlace:58366", "490000254W"], None, "Europe/Oslo"),
+        # A US ZIP code's is where it is (tests/new_york.py's ZIP codes), whatever the stops.
         ("10036", ["490000254W"], "US", "America/New_York"),
+        ("90012", [], "US", "America/Los_Angeles"),
+        ("60601", ["MTA:127"], "US", "America/Chicago"),
+        ("80202", [], "US", "America/Denver"),
+        ("85004", [], "US", "America/Phoenix"),
+        # One the data doesn't have is New York's.
+        ("99999", [], "US", "America/New_York"),
         ("", ["MTA:127"], None, "America/New_York"),
     ],
 )
 def test_the_config_time_zone_follows_postcode_then_first_stop(
-    app, client, register_device, postcode, stop_ids, country, timezone
+    app, client, register_device, tmp_path, postcode, stop_ids, country, timezone
 ):
+    app.config["GEODATA_DIR"] = str(new_york.write(tmp_path))
     device_id, _secret = register_device()
     _set_config(app, device_id, postcode=postcode, tfl_stop_ids=stop_ids)
     body = _config(app, device_id).get_json()

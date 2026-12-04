@@ -42,7 +42,6 @@ from broker.providers import loop
 from broker.providers.loop import ProviderLoop
 from broker.services import render_jobs
 from broker.services.parcel_key import get_parcel_api_key
-from broker.services.postcodes import postcode_country
 from broker.services.renderer_config import timezone
 
 if TYPE_CHECKING:
@@ -292,7 +291,7 @@ class ParcelProvider(ProviderLoop):
             if config is None:
                 wanted.append(Wanted(device_id, api_key, DEFAULT_ZONE))
                 continue
-            zone = timezone(postcode_country(config.postcode), config.tfl_stop_ids)
+            zone = timezone(config.postcode, config.tfl_stop_ids)
             wanted.append(
                 Wanted(device_id, api_key, zone, config.parcels_days_ahead, config.parcels_kept_hours * 60 * 60)
             )

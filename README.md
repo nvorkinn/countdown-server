@@ -298,7 +298,10 @@ Until a weather place is picked, the page suggests the biggest town near the vis
 [IP to City Lite](https://db-ip.com/db/download/ip-to-city-lite) and [GeoNames](https://www.geonames.org) (both CC BY
 4.0), which `scripts/fetch_geodata.py` downloads into the image when it's built. It also downloads the US Census's ZIP
 Code Tabulation Areas and their boundaries (the ZIP code a phone in the US is in and those near it, and each one's
-county) and MTA's static subway GTFS (New
+county and, from its centre, its time zone: the screen's clock, quiet hours and parcel and Glowmarkt days, looked up
+offline with [tzfpy](https://github.com/ringsaturn/tzfpy) in
+[timezone-boundary-builder](https://github.com/evansiroky/timezone-boundary-builder)'s zones, ODbL; a ZIP code it can't
+place keeps New York's) and MTA's static subway GTFS (New
 York's stations and their lines, for the stop search and a setup's stops).
 
 When a device changes hands (`unpair`, `forget`, or paired by someone else) or an account is removed from its settings,

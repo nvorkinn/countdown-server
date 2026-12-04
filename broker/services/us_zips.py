@@ -1,10 +1,12 @@
-"""The US ZIP codes near a position, and a ZIP code's county, from the Census's ZIP Code Tabulation Areas.
+"""The US ZIP codes near a position, and a ZIP code's county and time zone, from the Census's ZIP code areas (ZCTAs).
 
 For a setup's location step in the US (routes/location.py): the phone says where it is, and is answered the ZIP code
 it is in, then the ones whose centres are nearest. The lookup is local, so no position leaves the server. It uses the
 Census Gazetteer's ZCTA centres and land areas, the county most of each one's land is in, and each one's boundary, all
 fetched when the image is built (scripts/fetch_geodata.py `zctas` and `zcta_shapes`). Without the centres there are
-no ZIP codes near anywhere, and no county. Without the boundaries the nearest centres are all there is.
+no ZIP codes near anywhere, and no county or time zone. Without the boundaries the nearest centres are all there is.
+A ZIP code's time zone is its centre's, from tzfpy's copy of the time zone boundaries (timezone-boundary-builder's,
+from OpenStreetMap), so it is local too.
 """
 
 import zlib
@@ -12,6 +14,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+import tzfpy
 from flask import current_app
 
 from broker.services.geoip import distance_km
@@ -204,3 +207,20 @@ def county(zip_code: str) -> str | None:
     zctas = _load(current_app.config["GEODATA_DIR"])
     zcta = zctas.get(zip_code) if zctas is not None else None
     return (zcta.county or None) if zcta is not None else None
+
+
+def time_zone(zip_code: str) -> str | None:
+    """Return the IANA time zone a ZIP code's centre is in ("America/Chicago"), or None if it isn't known.
+
+    None for a ZIP code the data doesn't have (or without the data), and for a centre in no country's zone (the sea's
+    Etc/GMT ones).
+    """
+    zctas = _load(current_app.config["GEODATA_DIR"])
+    zcta = zctas.get(zip_code) if zctas is not None else None
+    return _zone_at(zcta.latitude, zcta.longitude) if zcta is not None else None
+
+
+@lru_cache
+def _zone_at(latitude: float, longitude: float) -> str | None:
+    zone = tzfpy.get_tz(longitude, latitude)  # longitude first
+    return zone if zone and not zone.startswith("Etc/") else None

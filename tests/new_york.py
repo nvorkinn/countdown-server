@@ -1,5 +1,7 @@
 """A little of New York's place data, as scripts/fetch_geodata.py writes it: a few ZIP codes and subway stations.
 
+And a ZIP code in each of a few other US cities, for the time zone a ZIP code is in.
+
 For the tests of the US ZIP codes (services/us_zips.py) and the subway's stations (clients/mta.py): write() puts the
 files in a directory, which a test makes the app's GEODATA_DIR.
 """
@@ -30,6 +32,12 @@ ZCTAS = [
     ("10119", "40.750644", "-73.992733", "New York County", "65943"),
     ("10172", "40.755273", "-73.974315", "New York County", "12415"),
     ("11201", "40.6937", "-73.989859", "Kings County", "3506671"),
+    # Downtown ZIP codes in other time zones, about where their centres are: Los Angeles (Pacific), Chicago (Central),
+    # Denver (Mountain) and Phoenix (Mountain with no daylight saving), for a ZIP code's time zone.
+    ("90012", "34.0614", "-118.2385", "Los Angeles County", "8350000"),
+    ("60601", "41.8858", "-87.6181", "Cook County", "990000"),
+    ("80202", "39.7530", "-104.9993", "Denver County", "2860000"),
+    ("85004", "33.4515", "-112.0686", "Maricopa County", "6100000"),
 ]
 # Some of their boundaries, from the Census's cartographic boundary file, simplified to within about 5 m: rings of
 # (longitude, latitude). Times Square's ZIP code, the one south of 42nd Street, Rockefeller Center's (two blocks) and
