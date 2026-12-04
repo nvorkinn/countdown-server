@@ -660,10 +660,10 @@ their paths change, so requiring them directly would block every PR that doesn't
   `workflow_run` trigger, so nothing polls). It finds the check by name and looks at every workflow run and check on the
   commit. While any is still running it does nothing, and the last one to finish runs it again. Once all have passed it
   approves the PR (`approve: true`) and then completes the check as `success`; if any failed, it completes it as
-  `failure`. Approval skips drafts, forks, Dependabot and `github-actions[bot]`, and needs **Allow GitHub Actions to
+  `failure`. Approval skips drafts, forks and `github-actions[bot]`, and needs **Allow GitHub Actions to
   create and approve pull requests** enabled in the repository's settings.
 
 Both call reusable workflows in [`nvorkinn/.github`](https://github.com/nvorkinn/.github), pinned to a commit; the
 triggers and the list of workflows stay here. When you add a workflow that runs on pull requests, add its `name` to
-`workflows:` in `all-checks.yml` (a test fails until you do), so its completion re-runs the gate. Fork and Dependabot
-PRs get a read-only token that can't create the check, so they have no Global PR Status and aren't approved.
+`workflows:` in `all-checks.yml` (a test fails until you do), so its completion re-runs the gate. Fork PRs
+get a read-only token that can't create the check, so they have no Global PR Status and aren't approved.

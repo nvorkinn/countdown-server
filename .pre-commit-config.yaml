@@ -16,7 +16,7 @@ repos:
       - id: trailing-whitespace
         exclude: ^(vendor/|broker/static/vendor/)
   # Ruff, ty and the other linters from uv.lock (Biome from package-lock.json), so commits are checked by the same
-  # versions as CI and Dependabot bumps them.
+  # versions as CI and Renovate bumps them.
   # `uv run` syncs the environment first (a no-op when it is up to date). ty checks the whole project at once, not just
   # the files committed, against its installed dependencies.
   - repo: local

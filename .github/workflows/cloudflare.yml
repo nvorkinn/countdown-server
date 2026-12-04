@@ -2,8 +2,8 @@ name: Cloudflare
 
 # Checks and plans infra/cloudflare (the DNS records) on pull requests that change it, and on every push to main
 # (unfiltered, so main always gets the full check whatever a pull request's paths skipped, and the plan shows any
-# drift). The plan reads the live zone, so it needs the secrets below and is skipped without them (fork and Dependabot
-# pull requests). Nothing is applied when a change merges, and releases don't touch DNS: the "Run workflow" button (Actions > Cloudflare) plans one environment
+# drift). The plan reads the live zone, so it needs the secrets below and is skipped without them (fork pull
+# requests). Nothing is applied when a change merges, and releases don't touch DNS: the "Run workflow" button (Actions > Cloudflare) plans one environment
 # on any ref, which shows drift, and with "apply" ticked, from main, also applies it after approval. See
 # infra/cloudflare/README.md.
 on:
@@ -118,7 +118,7 @@ jobs:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
 
-      # Fork and Dependabot pull requests get no OIDC token, so they can't log in to OpenBao and have no plan.
+      # Fork pull requests get no OIDC token, so they can't log in to OpenBao and have no plan.
       - name: Check for an OIDC token
         id: oidc
         run: |
@@ -126,7 +126,7 @@ jobs:
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
             [ "$APPLY" != true ] || { echo "::error::No OIDC token to log in to OpenBao with, so nothing can be planned or applied"; exit 1; }
-            echo "::notice::No OIDC token here (a fork or Dependabot pull request), so no OpenBao credentials and no plan."
+            echo "::notice::No OIDC token here (a fork's pull request), so no OpenBao credentials and no plan."
           fi
 
       # The credentials come from OpenBao (infra/cloudflare/secrets-map.json), as the role countdown-server-terraform-plan,
@@ -163,14 +163,12 @@ jobs:
           cat plan.md >> "$GITHUB_STEP_SUMMARY"
           [ "$status" -eq 2 ] || echo "::notice::No changes, so there is nothing to apply."
 
-      # One comment per PR, updated on each push. Fork and Dependabot PRs get a read-only token, so they only have the
-      # job summary.
+      # One comment per PR, updated on each push. Fork PRs get a read-only token, so they only have the job summary.
       - name: Comment the plan on the PR
         if: >-
           steps.oidc.outputs.available == 'true'
           && github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.full_name == github.repository
-          && github.actor != 'dependabot[bot]'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           TARGET: ${{ matrix.target }}
