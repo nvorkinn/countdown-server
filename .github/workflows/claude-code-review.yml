@@ -18,9 +18,10 @@ concurrency:
 
 jobs:
   claude-review:
-    # Dependabot-triggered runs only see Dependabot secrets, so the OAuth token is empty and the review fails, which
-    # keeps the Global PR Status check red. A skipped job counts as passed, and a dependency bump needs no review.
-    if: github.actor != 'dependabot[bot]'
+    # claude-code-action refuses runs a bot started ("Workflow initiated by non-human actor"), so on Renovate's pushes
+    # the review would fail and keep the Global PR Status check red. A skipped job counts as passed, and a dependency
+    # bump needs no review. A person's push to a Renovate branch is still reviewed.
+    if: github.actor != 'renovate[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -48,8 +48,8 @@ environment). Each job logs in as a role of cloud-stack's `openbao/roles.json`, 
 
 - **plan** logs in as `countdown-server-terraform-plan`, bound to this repository alone, as plans run on any pull
   request with no environment: `infra/cloudflare/read`, a **Zone:DNS:Read** token, which a plan uses as
-  `CLOUDFLARE_API_TOKEN`, and the state bucket's key at `countdown/terraform-state`. Fork and Dependabot pull requests
-  get no OIDC token, so they have no plan;
+  `CLOUDFLARE_API_TOKEN`, and the state bucket's key at `countdown/terraform-state`. Fork pull requests get
+  no OIDC token, so they have no plan;
 - **apply** logs in as `countdown-server-terraform` or `countdown-server-terraform-prod`, bound to the `terraform` or
   `terraform-prod` environment, whose OIDC token a job only gets once the environment's reviewers have approved:
   `infra/cloudflare/edit`, a **Zone:DNS:Edit** token, which apply uses as `CLOUDFLARE_API_TOKEN`, and the same state key.

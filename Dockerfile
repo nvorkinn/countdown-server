@@ -31,7 +31,7 @@ RUN python /fetch_geodata.py mta /geodata
 
 FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
 
-# The Python .python-version pins, which the tests run on (Dependabot leaves its minor version alone).
+# The Python .python-version pins, which the tests run on (Renovate leaves its minor version alone).
 FROM python:3.14-slim
 
 # Debian's security fixes the base image hasn't been rebuilt on yet (`.trivyignore` lists none for it), and no pip: the
