@@ -257,7 +257,7 @@ Where the touchscreen is, its owner says on the phone at that setup's location s
 `/device/<id>/setup/location`): "Use my location" asks the phone's browser where it is and posts that, and the page
 lists the UK postcodes nearest, or in the US the ZIP code it is in and then the nearest, never an office building's
 (`POST /api/postcodes/near` answers the same to a device; how many depends on how sure the phone is); or they type a UK or Norwegian postcode, or a US ZIP code. They then tick the Tube stations and bus stops near
-it, or in New York its subway stations. The save sets the
+it, or in New York its subway stations, or in Los Angeles LA Metro's rail stations and bus stops. The save sets the
 touchscreen's notice board (the postcode), its weather (the town at the postcode's position) and its arrivals (the stops
 ticked), and ends the step; "Skip for now" ends it with nothing saved. A position is posted, never part of an address,
 and neither it nor a postcode is logged.
@@ -301,8 +301,10 @@ Code Tabulation Areas and their boundaries (the ZIP code a phone in the US is in
 county and, from its centre, its time zone: the screen's clock, quiet hours and parcel and Glowmarkt days, looked up
 offline with [tzfpy](https://github.com/ringsaturn/tzfpy) in
 [timezone-boundary-builder](https://github.com/evansiroky/timezone-boundary-builder)'s zones, ODbL; a ZIP code it can't
-place keeps New York's) and MTA's static subway GTFS (New
-York's stations and their lines, for the stop search and a setup's stops).
+place keeps New York's), MTA's static subway GTFS (New
+York's stations and their lines, for the stop search and a setup's stops) and LA Metro's static rail and bus GTFS (Los
+Angeles's rail stations and bus stops, each bus stop with its lines and the way its buses go, kept to about 650 kB; Metro
+is credited as the data's source where its stops are shown).
 
 When a device changes hands (`unpair`, `forget`, or paired by someone else) or an account is removed from its settings,
 the providers' data for it is deleted from Redis too (`broker/services/device_keys.py`).

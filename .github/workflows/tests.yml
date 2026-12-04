@@ -154,6 +154,7 @@ jobs:
             ZCTAS_VERSION=${{ steps.geodata.outputs.zctas }}
             ZCTA_SHAPES_VERSION=${{ steps.geodata.outputs.zcta_shapes }}
             MTA_VERSION=${{ steps.geodata.outputs.mta }}
+            LAMETRO_VERSION=${{ steps.geodata.outputs.lametro }}
 
       # Fixable HIGH/CRITICAL vulnerabilities in the image's OS packages, the broker's Python packages and the Go
       # binaries inside the infra images, plus Dockerfile misconfigurations. Accepted findings live in

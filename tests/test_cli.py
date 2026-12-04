@@ -331,6 +331,7 @@ def test_redis_subs_counts_each_source(app):
         "address: 0",
         "nrk: 0",
         "mta: 0",
+        "lametro: 0",
     ]
 
 

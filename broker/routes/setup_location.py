@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from flask import Blueprint, Response, current_app, g, redirect, render_template, request, url_for
 
 from broker.auth import require_paired_user
-from broker.clients import mta, postcodes_io, weather
+from broker.clients import lametro, mta, postcodes_io, weather
 from broker.db import db
 from broker.models import Device, DeviceConfig
 from broker.routes.location import MAX_LATITUDE, MAX_LONGITUDE, _postcodes_near
@@ -154,6 +154,8 @@ def postcode() -> ResponseReturnValue:
         bus_stops=[_bus_stop(stop) for stop in bus_stops],
         # New York's: its subway's stations, never a bus stop (stops.near).
         subway=any(stop.get("source") == "mta" for stop in stations),
+        # Los Angeles's: LA Metro's, whose terms ask for Metro to be credited as the data's source.
+        lametro=any(stop.get("source") == "lametro" for stop in stations + bus_stops),
     )
 
 
@@ -233,21 +235,28 @@ def _distance(metres: float) -> str:
 def _station(stop: dict[str, Any]) -> dict[str, Any]:
     """Return what a station's card shows: its name without "Underground Station", its lines in their colours.
 
-    A Tube station's in TfL's, a New York subway station's bullets in the MTA's (its routes' GTFS colours).
+    A Tube station's in TfL's, a New York subway station's bullets in the MTA's (its routes' GTFS colours), an LA
+    Metro Rail station's letters in Metro's, in circles as Metro draws them too.
     """
-    subway = stop.get("source") == "mta"
+    source = stop.get("source")
+    name = _STATION_SUFFIX.sub("", stop["name"])
     return {
         "id": stop["id"],
-        "name": _STATION_SUFFIX.sub("", stop["name"]),
+        # Every Metro Rail station's name ends in it ("7th Street / Metro Center Station").
+        "name": name.removesuffix(" Station") if source == "lametro" else name,
         "distance": _distance(stop["distance"]),
-        "lines": [
-            {
-                "name": line,
-                "colours": mta.line_colours(line) if subway else LINE_COLOURS.get(line.lower(), FALLBACK_LINE_COLOURS),
-            }
-            for line in stop.get("lines", [])
-        ],
+        "bullets": source in {"mta", "lametro"},
+        "lines": [{"name": line, "colours": _line_colours(source, line)} for line in stop.get("lines", [])],
     }
+
+
+def _line_colours(source: str | None, line: str) -> tuple[str, str]:
+    """Return a station's line's colours, (background, text), as its source paints them."""
+    if source == "mta":
+        return mta.line_colours(line)
+    if source == "lametro":
+        return lametro.line_colours(line)
+    return LINE_COLOURS.get(line.lower(), FALLBACK_LINE_COLOURS)
 
 
 def _bus_stop(stop: dict[str, Any]) -> dict[str, Any]:
@@ -257,6 +266,8 @@ def _bus_stop(stop: dict[str, Any]) -> dict[str, Any]:
         "id": stop["id"],
         "name": stop["name"],
         "letter": stop.get("letter", ""),
+        # Plain, not in London's bus red: LA Metro's lines, and the way its buses go ("SB") for a letter.
+        "plain": stop.get("source") == "lametro",
         "distance": _distance(stop["distance"]),
         "routes": routes[: setup_location.MOST_ROUTES],
         "more_routes": max(0, len(routes) - setup_location.MOST_ROUTES),
