@@ -35,7 +35,7 @@ jobs:
 
       # uv installs the Python .python-version names itself. setup-uv caches uv's downloads, keyed on (among others)
       # uv.lock.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install redis-server
         # For the render queue's script's tests against a real Redis (tests/services/test_render_jobs.py starts its
@@ -85,7 +85,7 @@ jobs:
         with:
           submodules: true
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Type check
         run: uv run --locked ty check
@@ -161,7 +161,7 @@ jobs:
       - name: Scan image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          version: v0.75.0
+          version: v0.77.0
           scan-type: image
           image-ref: countdown-server-${{ matrix.image }}
           scanners: vuln,misconfig
