@@ -1,7 +1,7 @@
 # Findings the "Scan image" step of tests.yml's `image` job accepts. That step already skips vulnerabilities with no
 # fix yet (ignore-unfixed), so everything here HAS a fix, just not one we can apply: it ships in an upstream image
 # we build FROM, or in a tool inside it. Every entry carries `exp:`: past that date the finding fails CI again, so
-# it gets re-checked rather than forgotten. Prefer merging Dependabot's base-image bump (see .github/dependabot.yml)
+# it gets re-checked rather than forgotten. Prefer merging Renovate's base-image bump (see renovate.json5)
 # and deleting the entry over extending the date.
 
 # fluent-bit: libzstd1 1.5.7+dfsg-1 (information disclosure through an uninitialized buffer), fixed in Debian as
