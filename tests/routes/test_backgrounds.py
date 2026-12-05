@@ -58,3 +58,22 @@ def test_a_store_that_is_down_is_a_503_to_try_again(app, client, monkeypatch):
 
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "5"
+
+
+def test_the_errors_are_in_the_docs_and_the_picture_is_unchecked(client):
+    responses = client.get("/apidoc/openapi.json").get_json()["paths"]["/api/backgrounds/{digest}"]["get"]["responses"]
+
+    for status in ("404", "503"):
+        assert responses[status]["content"]["application/json"]["schema"]["$ref"].startswith(
+            "#/components/schemas/ErrorBody."
+        )
+    assert "content" not in responses["200"]
+
+
+def test_a_picture_comes_as_it_did_before_the_answers_were_checked(app, client):
+    app.extensions["redis_bytes"].set(BACKGROUND["image"]["key"], IMAGE)
+
+    response = client.get(BACKGROUND["image"]["url"])
+
+    assert response.headers.getlist("Content-Type") == ["image/webp"]
+    assert response.headers["Content-Length"] == str(len(IMAGE))

@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 import requests
 from flask import Blueprint, Response, jsonify, request
 
+from broker.api_docs import ErrorBody, spec
+from broker.api_docs import Response as Responses
 from broker.auth import require_device_auth
 from broker.db import db
 from broker.models import Device
@@ -46,6 +48,9 @@ _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="forward")
 
 @bp.post("/frame")
 @require_device_auth
+# Only the answers have models: the body (the contract's FrameReport) is read by the view, as a report the broker
+# can't forward never fails the poll, nor does a poll with no body. The frame (200) is bytes, and a 304 empty.
+@spec.validate(resp=Responses(HTTP_200=None, HTTP_304=None, HTTP_404=ErrorBody, HTTP_409=ErrorBody))
 def post_frame(device_id: str) -> ResponseReturnValue:
     """Serve the screen its current frame, and forward what it logged and measured since its last poll.
 

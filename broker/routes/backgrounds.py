@@ -14,6 +14,8 @@ from countdown_api import keys as store_keys
 from flask import Blueprint, Response, current_app, jsonify
 from redis import RedisError
 
+from broker.api_docs import ErrorBody, spec
+from broker.api_docs import Response as Responses
 from broker.auth import with_retry_after
 from broker.clients.image_models import media_type
 
@@ -29,6 +31,9 @@ IMMUTABLE = "public, max-age=31536000, immutable"
 
 
 @bp.get("/api/backgrounds/<digest>")
+# The picture itself (200) is bytes, so only the errors have a model. The digest stays the view's to check: SpecTree
+# validates no path, and one that isn't a digest is no such background (404), not a bad request.
+@spec.validate(resp=Responses(HTTP_200=None, HTTP_404=ErrorBody, HTTP_503=ErrorBody))
 def background_image(digest: str) -> ResponseReturnValue:
     """Answer the background (WebP, or JPEG if older); 404 for no such picture or not a digest, 503 if Redis is down."""
     if not DIGEST.fullmatch(digest):
