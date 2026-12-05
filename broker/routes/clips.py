@@ -24,11 +24,6 @@ if TYPE_CHECKING:
 
     from broker.models import ClipKind
 
-# spec.validate resolves a view's annotations each time it's called, and flask.typing's ResponseReturnValue only
-# resolves under type checking (it names Headers and the like that way): a type alias's value is worked out only when
-# asked for, so the views it guards are annotated with this.
-type Answer = ResponseReturnValue
-
 bp = Blueprint("clips", __name__, url_prefix="/api/devices/clips")
 
 # What a send's form may come to beyond its file: the other fields, and multipart's own boundaries and headers.
@@ -50,7 +45,7 @@ def _refusal(device_id: str) -> ResponseReturnValue | None:
 @bp.get("/recipients")
 @require_device_auth
 @spec.validate(resp=Responses(HTTP_200=ClipRecipients, **REFUSALS))
-def list_clip_recipients(device_id: str) -> Answer:
+def list_clip_recipients(device_id: str) -> ResponseReturnValue:
     """Answer the touchscreens a clip can be sent to (ClipRecipients): every other paired touchscreen, by name."""
     if (refusal := _refusal(device_id)) is not None:
         return refusal
@@ -68,7 +63,7 @@ def list_clip_recipients(device_id: str) -> Answer:
 @spec.validate(
     resp=Responses(HTTP_201=ClipSent, HTTP_400=ErrorBody, HTTP_413=ErrorBody, HTTP_502=ErrorBody, **REFUSALS)
 )
-def send_clip(device_id: str) -> Answer:  # noqa: PLR0911 -- an answer per failure
+def send_clip(device_id: str) -> ResponseReturnValue:  # noqa: PLR0911 -- an answer per failure
     """Send a clip (a multipart ClipUpload) to the touchscreens it names, and answer which (ClipSent): all, or none.
 
     400 for a form that isn't one (or a recipient that isn't another paired touchscreen), 413 for a file over 20 MB,
@@ -111,7 +106,7 @@ def _too_big() -> ResponseReturnValue:
 @bp.get("")
 @require_device_auth
 @spec.validate(resp=Responses(HTTP_200=ClipInbox, **REFUSALS))
-def list_clips(device_id: str) -> Answer:
+def list_clips(device_id: str) -> ResponseReturnValue:
     """Answer the touchscreen's inbox (ClipInbox): the clips it has been sent that are still there, newest first."""
     if (refusal := _refusal(device_id)) is not None:
         return refusal
@@ -162,7 +157,7 @@ def get_clip_media(device_id: str, id: str) -> ResponseReturnValue:  # noqa: A00
 @bp.post("/<id>/heard")
 @require_device_auth
 @spec.validate(resp=Responses(HTTP_204=None, HTTP_404=ErrorBody, **REFUSALS))
-def mark_clip_heard(device_id: str, id: str) -> Answer:  # noqa: A002 -- the contract's name
+def mark_clip_heard(device_id: str, id: str) -> ResponseReturnValue:  # noqa: A002 -- the contract's name
     """Mark a clip in the touchscreen's inbox heard: 204, as often as it's asked, and 404 for one that isn't there."""
     if (refusal := _refusal(device_id)) is not None:
         return refusal
@@ -174,7 +169,7 @@ def mark_clip_heard(device_id: str, id: str) -> Answer:  # noqa: A002 -- the con
 @bp.delete("/<id>")
 @require_device_auth
 @spec.validate(resp=Responses(HTTP_204=None, **REFUSALS))
-def delete_clip(device_id: str, id: str) -> Answer:  # noqa: A002 -- the contract's name
+def delete_clip(device_id: str, id: str) -> ResponseReturnValue:  # noqa: A002 -- the contract's name
     """Take a clip out of the touchscreen's inbox: 204 whether or not it was there.
 
     Its message and (once no inbox has it) its file go from the homeserver with the next purge (clips.purge).

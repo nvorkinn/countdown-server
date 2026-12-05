@@ -20,11 +20,6 @@ from broker.services import frame_record, pace, pairing
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
 
-# spec.validate resolves a view's annotations each time it's called, and flask.typing's ResponseReturnValue only
-# resolves under type checking (it names Headers and the like that way): a type alias's value is worked out only when
-# asked for, so the views it guards are annotated with this.
-type Answer = ResponseReturnValue
-
 bp = Blueprint("frames", __name__, url_prefix="/api")
 
 # How long a screen with no frame sleeps at most: the pool's first render of it (a screen just paired, or a Redis that
@@ -56,7 +51,7 @@ _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="forward")
 # Only the answers have models: the body (the contract's FrameReport) is read by the view, as a report the broker
 # can't forward never fails the poll, nor does a poll with no body. The frame (200) is bytes, and a 304 empty.
 @spec.validate(resp=Responses(HTTP_200=None, HTTP_304=None, HTTP_404=ErrorBody, HTTP_409=ErrorBody))
-def post_frame(device_id: str) -> Answer:
+def post_frame(device_id: str) -> ResponseReturnValue:
     """Serve the screen its current frame, and forward what it logged and measured since its last poll.
 
     The screen polls this, with If-None-Match once it has a frame: 200 with the frame, 304 if it has it, 404 with none

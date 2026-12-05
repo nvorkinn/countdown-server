@@ -1,11 +1,16 @@
 """How a route's declared schemas are enforced (broker/api_docs.py), on a blueprint of its own."""
 
+from typing import TYPE_CHECKING
+
 import pytest
 from flask import Blueprint, jsonify
 from pydantic import BaseModel, Field
 
 from broker.api_docs import ErrorBody, Response, parsed_json, parsed_query, spec
 from broker.auth import require_user
+
+if TYPE_CHECKING:
+    from flask.typing import ResponseReturnValue
 
 
 class Greeting(BaseModel):
@@ -47,6 +52,12 @@ def search():
 @spec.validate(json=Greeting, resp=Response(HTTP_200=Greeted))
 def signed_in_greet():
     return jsonify(greeting=f"hello {parsed_json(Greeting).name}")
+
+
+@bp.get("/annotated")
+@spec.validate(resp=Response(HTTP_200=Greeted))
+def annotated() -> ResponseReturnValue:
+    return jsonify(greeting="hello")
 
 
 @pytest.fixture
@@ -111,3 +122,16 @@ def test_the_schemas_are_in_the_docs(api, client):
 def test_the_schemas_of_a_route_behind_an_auth_decorator_are_in_the_docs(api, client):
     operation = client.get("/apidoc/openapi.json").get_json()["paths"]["/schema-test/signed-in"]["post"]
     assert "requestBody" in operation
+
+
+def test_a_view_annotated_with_a_type_only_imported_for_type_checking_still_answers(api):
+    """SpecTree mustn't resolve a view's annotations: ResponseReturnValue only resolves under type checking."""
+    assert api.get("/schema-test/annotated").get_json() == {"greeting": "hello"}
+
+
+def test_the_docs_show_a_bad_request_as_the_apis_own_error(api, client):
+    document = client.get("/apidoc/openapi.json").get_json()
+    schema = document["paths"]["/schema-test/greet"]["post"]["responses"]["400"]["content"]["application/json"][
+        "schema"
+    ]
+    assert schema["$ref"].rsplit("/", 1)[-1].startswith("ErrorBody")
