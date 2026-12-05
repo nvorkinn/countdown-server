@@ -56,6 +56,20 @@ def test_a_new_york_device_has_its_nws_alerts_and_the_mta_alerts_about_its_stati
     assert DeviceNotices.model_validate(notices).nws is not None
 
 
+def test_the_subway_status_has_every_line_alert_in_force_wherever_it_is(app, client, device, tmp_path):
+    # The N, Q, R and W's part suspension isn't about Times Sq-42 St, but the status panel shows the whole subway; the
+    # elevator notice names no line, and the A and C's planned work hasn't started.
+    _manhattan(app, tmp_path, device)
+
+    notices = client.get("/api/devices/notices", headers=_auth()).get_json()
+
+    assert [alert["id"] for alert in notices["mta_network"]["alerts"]] == [
+        "lmm:alert:449781",
+        "lmm:planned_work:23902",
+    ]
+    assert "lmm:planned_work:23902" not in [alert["id"] for alert in notices["mta_alerts"]["alerts"]]
+
+
 def test_an_alert_about_a_platform_is_about_its_station(app, client, device, tmp_path):
     # Without the place data the station's lines aren't known, so only the alert naming its platform (127N) is left.
     _manhattan(app, tmp_path, device)
@@ -71,7 +85,7 @@ def test_a_new_york_device_without_subway_stops_has_no_mta_alerts(app, client, d
 
     notices = client.get("/api/devices/notices", headers=_auth()).get_json()
 
-    assert notices.get("mta_alerts") is None
+    assert (notices.get("mta_alerts"), notices.get("mta_network")) == (None, None)
     assert notices["nws"] == NWS[NEW_YORK["postcode"]]["value"]
     assert (notices["floods"], notices["metalerts"], notices["tfl_network"]) == (None, None, None)
 
