@@ -224,6 +224,39 @@ def test_stops_near_refuses_what_isnt_a_position(device, query):
     assert len(responses.calls) == 0
 
 
+@pytest.mark.parametrize(
+    ("query", "error"),
+    [
+        ("", "postcode: Field required"),
+        ("postcode=SW1A%20%20%20%201AA", "postcode: String should have at most 10 characters"),
+    ],
+)
+@responses.activate
+def test_lookup_postcode_says_what_is_wrong_with_the_query(device, query, error):
+    response = device.get(f"/api/postcodes/lookup?{query}")
+
+    assert (response.status_code, response.get_json()) == (400, {"error": error})
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_stops_near_says_which_coordinate_is_wrong(device):
+    response = device.get("/api/stops/near?latitude=91&longitude=0")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"].startswith("latitude: ")
+    assert len(responses.calls) == 0
+
+
+def test_the_route_docs_have_the_locations_queries(client):
+    paths = client.get("/apidoc/openapi.json").get_json()["paths"]
+
+    for path, names in [("/api/postcodes/lookup", {"postcode"}), ("/api/stops/near", {"latitude", "longitude"})]:
+        operation = paths[path]["get"]
+        assert {parameter["name"] for parameter in operation["parameters"]} == names
+        assert "200" in operation["responses"]
+
+
 @responses.activate
 def test_stops_near_is_a_502_with_none_when_tfl_fails_logging_no_position_nor_key(device, caplog):
     responses.get(f"{TFL}/StopPoint", status=500)

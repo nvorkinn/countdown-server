@@ -64,6 +64,13 @@ def test_status_is_read_only(client):
         assert response.status_code == 405
 
 
+def test_the_status_routes_answers_are_in_the_route_docs(client):
+    paths = client.get("/apidoc/openapi.json").get_json()["paths"]
+
+    assert "200" in paths["/api/status/health"]["get"]["responses"]
+    assert "200" in paths["/api/status/devices"]["get"]["responses"]
+
+
 @pytest.mark.usefixtures("status_on")
 def test_status_lists_every_device(app, client, register_device):
     paired_id, paired_secret = register_device()

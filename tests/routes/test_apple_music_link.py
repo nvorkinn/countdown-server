@@ -24,6 +24,12 @@ def test_developer_token_for_musickit_js(paired_client, musickit):
     assert body["developer_token"].count(".") == 2
 
 
+def test_the_developer_tokens_answers_are_in_the_route_docs(client):
+    operation = client.get("/apidoc/openapi.json").get_json()["paths"]["/account/apple-music/developer-token"]["get"]
+
+    assert set(operation["responses"]) >= {"200", "404"}
+
+
 def test_connect_stores_the_token_encrypted_and_disconnect_forgets_it_and_the_plays(app, paired_client, musickit):
     client, device_id, _ = paired_client
 
