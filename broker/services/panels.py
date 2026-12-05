@@ -109,7 +109,8 @@ def notices(store: Redis, device_id: str) -> dict[str, Any]:
     settings show). Its Entur stops' situations (Entur's disruption messages on each stop and the lines serving it)
     come whatever its postcode, as its TfL stops' do. Only for a US ZIP code, the National Weather Service's alerts at
     its place; and for a device with MTA stops, whatever its postcode, the MTA's subway alerts in force about its
-    stations, or about the whole of a line that stops there (stored for the whole subway, narrowed here).
+    stations, or about the whole of a line that stops there (stored for the whole subway, narrowed here), and for its
+    subway status panel those in force that name any line.
     """
     settings = config(store, device_id)
     board = settings.notice_board
@@ -151,6 +152,7 @@ def notices(store: Redis, device_id: str) -> dict[str, Any]:
     if "metalerts" in found:
         found["metalerts"] = _covering(found["metalerts"], location)
     if "mta_alerts" in found:
+        found["mta_network"] = _on_lines(found["mta_alerts"])
         found["mta_alerts"] = _about_stations(found["mta_alerts"], mta_stops)
     return answer | found
 
@@ -215,6 +217,24 @@ def _about_stations(alerts: dict[str, Any] | None, stop_ids: list[str]) -> dict[
             alert
             for alert in alerts.get("alerts") or []
             if _is_about(alert, stations, routes) and _in_force(alert.get("active_periods") or [], now)
+        ],
+    }
+
+
+def _on_lines(alerts: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return the stored MTA alerts in force that name a line, wherever their stops, in the feed's order; None without.
+
+    The subway status panel shows every line's worst alert, so a station notice (no route_ids) isn't one of them.
+    """
+    if alerts is None:
+        return None
+    now = clock()
+    return {
+        **alerts,
+        "alerts": [
+            alert
+            for alert in alerts.get("alerts") or []
+            if alert.get("route_ids") and _in_force(alert.get("active_periods") or [], now)
         ],
     }
 
