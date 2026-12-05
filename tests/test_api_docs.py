@@ -6,7 +6,7 @@ import pytest
 from flask import Blueprint, jsonify
 from pydantic import BaseModel, Field
 
-from broker.api_docs import ErrorBody, Response, parsed_json, parsed_query, spec
+from broker.api_docs import NOT_JSON, ErrorBody, Response, parsed_json, parsed_query, spec
 from broker.auth import require_user
 
 if TYPE_CHECKING:
@@ -135,3 +135,11 @@ def test_the_docs_show_a_bad_request_as_the_apis_own_error(api, client):
         "schema"
     ]
     assert schema["$ref"].rsplit("/", 1)[-1].startswith("ErrorBody")
+
+
+@pytest.mark.parametrize("content_type", ["application/x-www-form-urlencoded", "multipart/form-data"])
+def test_a_form_sent_to_a_json_route_is_a_400(api, content_type):
+    """SpecTree doesn't check a form's body as JSON, so parsed_json refuses it rather than answer a 500."""
+    response = api.post("/schema-test/greet", data={"name": "Ada"}, content_type=content_type)
+    assert response.status_code == 400
+    assert response.get_json() == {"error": NOT_JSON}

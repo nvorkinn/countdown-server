@@ -74,11 +74,7 @@ def near_postcodes() -> ResponseReturnValue:
     The body is a NearPostcodesRequest: a position, as a phone's browser finds its own, and how sure it is. None
     outside the UK and the US. 400 for a body that isn't one, 502 if postcodes.io couldn't be asked.
     """
-    try:
-        body = parsed_json(NearPostcodesBody)
-    except TypeError:
-        # A form's body, which SpecTree leaves unread rather than check as JSON.
-        return jsonify(error="send latitude and longitude in degrees, and accuracy in metres if known"), 400
+    body = parsed_json(NearPostcodesBody)
     try:
         return jsonify(_postcodes_near(body.latitude, body.longitude, body.accuracy or 0))
     except postcodes_io.PostcodesUnavailableError:
