@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 
 [[package]]
@@ -248,6 +248,7 @@ dev = [
 name = "countdown-server"
 version = "0.0.0"
 source = { virtual = "." }
+default-groups = ["dev", "lint"]
 dependencies = [
     { name = "alembic" },
     { name = "click" },
