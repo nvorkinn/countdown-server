@@ -4,7 +4,14 @@ import re
 
 import pytest
 
-from broker.api_docs import ROUTE_DOCS_PATH
+from broker.api_docs import ROUTE_DOCS_PATH, spec
+
+# `/api` routes with no schemas, each with why. The last test fails once one has them (or is gone), so this only
+# shrinks: give a new route its schemas with spec.validate rather than add it here.
+WITHOUT_SCHEMAS = {
+    "devices.device_feed": "streams server-sent events, which SpecTree would read whole to check",
+    "clips.get_clip_media": "streams the clip from the homeserver, which SpecTree would read whole to check",
+}
 
 DOC_PAGES = ["/apidoc/openapi.json", "/apidoc/swagger/", "/apidoc/redoc/", "/apidoc/scalar/"]
 
@@ -46,3 +53,26 @@ def test_a_route_is_described_by_its_views_docstring(client):
 def test_a_path_parameter_is_in_the_docs(client):
     operation = _document(client)["paths"]["/device/{device_id}"]["get"]
     assert [parameter["name"] for parameter in operation["parameters"]] == ["device_id"]
+
+
+def _api_endpoints(app) -> set[str]:
+    return {rule.endpoint for rule in app.url_map.iter_rules() if rule.rule.startswith("/api/")}
+
+
+def test_every_api_route_declares_its_schemas(app):
+    missing = sorted(
+        endpoint
+        for endpoint in _api_endpoints(app) - WITHOUT_SCHEMAS.keys()
+        if spec.get_function_metadata(app.view_functions[endpoint]) is None
+    )
+    assert missing == [], "an /api route without @spec.validate: declare its request and response schemas"
+
+
+def test_every_route_kept_without_schemas_still_needs_to_be(app):
+    """Once a route on WITHOUT_SCHEMAS has its schemas (or is gone), take it off."""
+    stale = sorted(
+        endpoint
+        for endpoint in WITHOUT_SCHEMAS
+        if endpoint not in _api_endpoints(app) or spec.get_function_metadata(app.view_functions[endpoint]) is not None
+    )
+    assert stale == []

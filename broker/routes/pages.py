@@ -10,7 +10,7 @@ from flask import Blueprint, Response, current_app, g, json, jsonify, redirect, 
 from pydantic import BaseModel, Field
 from redis import Redis, RedisError
 
-from broker.api_docs import ErrorBody, parsed_json, spec
+from broker.api_docs import BodyNotJsonError, ErrorBody, parsed_json, spec
 from broker.api_docs import Response as Schemas
 from broker.auth import (
     current_groups,
@@ -428,8 +428,7 @@ def pair_by_token(user_id: str) -> ResponseReturnValue:
     """
     try:
         token = parsed_json(PairingTokenRequest).token
-    except TypeError:
-        # A form's body, which SpecTree leaves unread rather than check as JSON.
+    except BodyNotJsonError:
         return jsonify(status="invalid"), 400
     status = pairing.pair_by_token(user_id, token)
     if status != "paired":
