@@ -11,8 +11,7 @@ from sqlalchemy import inspect
 
 from broker.db import db
 from broker.models import Device, DeviceConfig
-from broker.routes import frames
-from broker.services import frame_record, pace
+from broker.services import frame_record, pace, telemetry
 from broker.services.frame_record import FRAME_BYTES
 
 SECRET = "a-very-long-device-secret-value"  # register_device's default
@@ -280,7 +279,7 @@ class _Response:
     def raise_for_status(self):
         if self.status >= 400:
             msg = f"{self.status} error"
-            raise frames.requests.HTTPError(msg)
+            raise telemetry.requests.HTTPError(msg)
 
 
 class _Inline:
@@ -299,8 +298,8 @@ def shipped(monkeypatch):
         calls.append((url, kwargs))
         return _Response()
 
-    monkeypatch.setattr(frames, "_executor", _Inline())
-    monkeypatch.setattr(frames.requests, "post", fake_post)
+    monkeypatch.setattr(telemetry, "_executor", _Inline())
+    monkeypatch.setattr(telemetry.requests, "post", fake_post)
     return calls
 
 
@@ -566,8 +565,8 @@ def failing(monkeypatch):
                 raise effect
             return _Response(effect)
 
-        monkeypatch.setattr(frames, "_executor", _Inline())
-        monkeypatch.setattr(frames.requests, "post", fake_post)
+        monkeypatch.setattr(telemetry, "_executor", _Inline())
+        monkeypatch.setattr(telemetry.requests, "post", fake_post)
         return attempts
 
     return install
@@ -584,8 +583,8 @@ def failing(monkeypatch):
 )
 def test_post_survives_a_failing_destination(client, register_device, failing, caplog, effect):
     effect = {
-        "connection": frames.requests.ConnectionError("refused"),
-        "timeout": frames.requests.Timeout("slow"),
+        "connection": telemetry.requests.ConnectionError("refused"),
+        "timeout": telemetry.requests.Timeout("slow"),
     }.get(effect, effect)
     attempts = failing(effect)
     device_id, _ = register_device()
@@ -606,12 +605,12 @@ def test_one_failing_destination_does_not_stop_the_other(client, register_device
     def fake_post(url, **kwargs):
         if url == METRICS_URL:
             msg = "down"
-            raise frames.requests.ConnectionError(msg)
+            raise telemetry.requests.ConnectionError(msg)
         sent.append(url)
         return _Response()
 
-    monkeypatch.setattr(frames, "_executor", _Inline())
-    monkeypatch.setattr(frames.requests, "post", fake_post)
+    monkeypatch.setattr(telemetry, "_executor", _Inline())
+    monkeypatch.setattr(telemetry.requests, "post", fake_post)
     register_device()
 
     _post(client, {"metrics": LINES, "logs": ["x"]})
@@ -628,7 +627,7 @@ def test_post_does_not_wait_for_a_slow_destination(client, register_device, monk
         release.wait(5)
         return _Response()
 
-    monkeypatch.setattr(frames.requests, "post", slow)
+    monkeypatch.setattr(telemetry.requests, "post", slow)
     device_id, _ = register_device()
     _put(client, device_id, _frame())
 

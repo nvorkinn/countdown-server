@@ -13,7 +13,7 @@ from gunicorn.config import Config
 from broker import create_app
 from broker.log_format import GunicornLogger, JsonFormatter
 from broker.providers import loop
-from broker.routes import frames
+from broker.services import telemetry
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -166,13 +166,13 @@ def test_each_broker_record_is_written_once_as_json_at_info(app, capsys, monkeyp
         started = create_app()
         started.logger.debug("below the level")
         started.logger.info("from app.logger")
-        frames.logger.info("from a module's logger")
+        telemetry.logger.info("from a module's logger")
 
     out, err = capsys.readouterr()
     written, other = (out, err) if stream == "out" else (err, out)
     entries = [json.loads(line) for line in written.splitlines()]  # every line JSON, alembic's too
     assert [entry for entry in entries if entry["logger"].startswith("broker")] == [
         {"level": "info", "_msg": "from app.logger", "logger": "broker"},
-        {"level": "info", "_msg": "from a module's logger", "logger": "broker.routes.frames"},
+        {"level": "info", "_msg": "from a module's logger", "logger": "broker.services.telemetry"},
     ]
     assert other == ""
