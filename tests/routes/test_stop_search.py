@@ -275,3 +275,18 @@ def test_the_old_name_is_gone(paired_client):
     client, _, _ = paired_client
 
     assert client.get("/api/tfl/search?q=kings").status_code == 404
+
+
+def test_search_stops_without_a_query_finds_none(paired_client):
+    client, _, _ = paired_client
+
+    response = client.get("/api/stops/search")
+
+    assert (response.status_code, response.get_json()) == (200, [])
+
+
+def test_the_route_docs_have_the_stop_searchs_query_and_results(client):
+    operation = client.get("/apidoc/openapi.json").get_json()["paths"]["/api/stops/search"]["get"]
+
+    assert {parameter["name"] for parameter in operation["parameters"]} == {"q"}
+    assert set(operation["responses"]) >= {"200", "502"}

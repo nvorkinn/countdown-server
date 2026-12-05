@@ -373,6 +373,20 @@ def test_the_search_says_when_nrk_fails(client, linked, fake):
     assert (response.status_code, response.get_json()) == (502, [])
 
 
+def test_the_search_without_a_query_finds_none(client, linked, fake):
+    response = client.get("/podcasts/search")
+
+    assert (response.status_code, response.get_json()) == (200, [])
+    assert fake.calls == []
+
+
+def test_the_searchs_results_are_in_the_route_docs(client):
+    operation = client.get("/apidoc/openapi.json").get_json()["paths"]["/podcasts/search"]["get"]
+
+    assert {parameter["name"] for parameter in operation["parameters"]} == {"q"}
+    assert "200" in operation["responses"]
+
+
 # --- the podcasts group (PODCASTS_GROUP) ---------------------------------------------------------
 
 

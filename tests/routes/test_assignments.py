@@ -94,6 +94,19 @@ def test_a_new_screen_is_called_screen_and_its_id_until_its_owner_names_it(clien
     assert f">Screen {paired[:6]}</a>" in client.get("/device").data.decode()
 
 
+def test_a_name_post_without_a_name_or_with_too_long_a_name_is_a_400(client, paired):
+    assert client.post(f"/device/{paired}/name").get_json() == {"error": "Send the screen's name as screen_name."}
+    response = client.post(f"/device/{paired}/name", data={"screen_name": "x" * 500})
+    assert response.status_code == 400
+    assert "at most" in response.get_json()["error"]
+
+
+def test_the_name_routes_answers_are_in_the_route_docs(client):
+    operation = client.get("/apidoc/openapi.json").get_json()["paths"]["/device/{device_id}/name"]["post"]
+
+    assert set(operation["responses"]) >= {"200", "400"}
+
+
 def test_the_owner_names_and_renames_the_screen_from_its_pages_title(app, client, paired):
     response = client.post(f"/device/{paired}/name", data={"screen_name": "  Kitchen   wall "})
     assert response.get_json() == {"name": "Kitchen wall", "label": "Kitchen wall"}
