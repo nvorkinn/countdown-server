@@ -1,0 +1,175 @@
+{
+  "title": "Kiosks",
+  "rows": [
+    {
+      "title": "Up or down",
+      "panels": [
+        {
+          "title": "Up (1 = reported in the last 30 minutes)",
+          "description": "By kiosk (device_id). A kiosk reports every 15 minutes and after starting (POST /api/devices/health); 0 once it has been quiet for 30 minutes. kiosk_uptime_s's newest sample.",
+          "width": 4,
+          "expr": [
+            "(time() - max by (device_id) (tlast_over_time(kiosk_uptime_s[7d]))) < bool 1800"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        },
+        {
+          "title": "Hours since the last report",
+          "description": "By kiosk (device_id). Now minus the time of kiosk_uptime_s's newest sample; more than 12 is offline.",
+          "unit": "h",
+          "width": 4,
+          "expr": [
+            "(time() - max by (device_id) (tlast_over_time(kiosk_uptime_s[7d]))) / 3600"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        },
+        {
+          "title": "Uptime",
+          "description": "By kiosk (device_id). Days since the Pi booted. kiosk_uptime_s.",
+          "unit": "days",
+          "width": 4,
+          "expr": [
+            "max by (device_id) (last_over_time(kiosk_uptime_s[1h])) / 86400"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Updates",
+      "panels": [
+        {
+          "title": "Hours since the nightly run",
+          "description": "By kiosk (device_id). Now minus kiosk_nightly_at, the last nightly update run (04:30); more than 26 is a missed night.",
+          "unit": "h",
+          "width": 3,
+          "expr": [
+            "(time() - max by (device_id) (last_over_time(kiosk_nightly_at[7d]))) / 3600"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        },
+        {
+          "title": "Nightly run OK (0 = failed or rolled back)",
+          "description": "By kiosk (device_id). kiosk_nightly_ok: 0 when the last nightly run failed to install or went back to the previous version.",
+          "width": 3,
+          "expr": [
+            "min by (device_id) (last_over_time(kiosk_nightly_ok[7d]))"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        },
+        {
+          "title": "Behind the latest release (1 = behind)",
+          "description": "By kiosk (device_id). kiosk_update_behind: a newer version is out than the one running. Staying at 1 for two nights is a stuck update.",
+          "width": 3,
+          "expr": [
+            "max by (device_id) (last_over_time(kiosk_update_behind[1h]))"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        },
+        {
+          "title": "Failed versions",
+          "description": "By kiosk (device_id). kiosk_failed_versions: how many versions the Pi tried and went back from.",
+          "width": 3,
+          "expr": [
+            "max by (device_id) (last_over_time(kiosk_failed_versions[1h]))"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Restarts and connections",
+      "panels": [
+        {
+          "title": "kiosk-server restarts in the last hour",
+          "description": "By kiosk (device_id). Increase of kiosk_kiosk_server_restarts (systemd's NRestarts, since boot); more than 3 is a crash loop.",
+          "width": 3,
+          "expr": [
+            "max by (device_id) (increase(kiosk_kiosk_server_restarts[1h]))"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        },
+        {
+          "title": "Browser watchdog restarts since boot",
+          "description": "By kiosk (device_id). kiosk_watchdog_restarts: times the heartbeat watchdog restarted Chromium.",
+          "width": 3,
+          "expr": [
+            "max by (device_id) (last_over_time(kiosk_watchdog_restarts[1h]))"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        },
+        {
+          "title": "Connected (1 = up)",
+          "description": "By kiosk (device_id). kiosk_home_assistant_up and kiosk_spotify_up; a connection that is off has no series.",
+          "width": 3,
+          "expr": [
+            "min by (device_id) (last_over_time(kiosk_home_assistant_up[1h]))",
+            "min by (device_id) (last_over_time(kiosk_spotify_up[1h]))"
+          ],
+          "alias": [
+            "{{device_id}} Home Assistant",
+            "{{device_id}} Spotify"
+          ]
+        },
+        {
+          "title": "Warnings and errors per report",
+          "description": "By kiosk (device_id). kiosk_events: lines the kiosk logged at warning or worse since its last report. The lines themselves are in VictoriaLogs, service countdown-kiosk.",
+          "width": 3,
+          "expr": [
+            "max by (device_id) (kiosk_events)"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Memory and disk",
+      "panels": [
+        {
+          "title": "Memory available",
+          "description": "By kiosk (device_id). kiosk_memory_available_bytes over kiosk_memory_total_bytes (MemAvailable over MemTotal).",
+          "unit": "%",
+          "width": 6,
+          "expr": [
+            "100 * max by (device_id) (kiosk_memory_available_bytes) / max by (device_id) (kiosk_memory_total_bytes)"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        },
+        {
+          "title": "Free on /data",
+          "description": "By kiosk (device_id). kiosk_data_free_bytes, where apps and Soloist downloads live.",
+          "unit": "GB",
+          "width": 6,
+          "expr": [
+            "max by (device_id) (kiosk_data_free_bytes) / 1e9"
+          ],
+          "alias": [
+            "{{device_id}}"
+          ]
+        }
+      ]
+    }
+  ]
+}

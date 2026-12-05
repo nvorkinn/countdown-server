@@ -22,7 +22,7 @@ def _panels(path: Path) -> list[dict]:
 
 
 def test_there_are_dashboards():
-    assert [path.stem for path in DASHBOARDS] == ["screens"]
+    assert [path.stem for path in DASHBOARDS] == ["kiosks", "screens"]
 
 
 def test_dashboard_titles_are_unique():
@@ -55,10 +55,11 @@ def test_every_panel_has_queries_an_alias_for_each_and_a_width_vmui_allows(path)
 
 @pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.stem)
 def test_every_query_reads_countdown_series(path):
-    """Every query names a countdown.* series (countdown's otlp_publisher and pool_metrics)."""
+    """Every query names a countdown.* series (countdown's otlp_publisher and pool_metrics) or a kiosk_* one (the
+    kiosks' health reports, routes/kiosk_health.py)."""
     for panel in _panels(path):
         for expr in panel["expr"]:
-            assert re.search(r"\bcountdown\.[a-z_.]+", expr), expr
+            assert re.search(r"\bcountdown\.[a-z_.]+|\bkiosk_[a-z_]+", expr), expr
 
 
 def test_the_image_puts_them_where_victoria_metrics_reads_them():

@@ -612,7 +612,8 @@ screens' logs there itself (`service=countdown-esp32`, `host=<device id>`), and 
 
 VictoriaMetrics keeps a month of pushed metrics: the screens' and the kiosks' (`kiosk_*`, via the broker), and the render pool's OTLP
 metrics and the host's (via Fluent Bit). Browse at `https://metrics.countdown.run/vmui/` (group `admins` only). Its
-Dashboards tab shows `victoria-metrics/dashboards/` (one, **Screens**, per screen and for the render pool); try a query
+Dashboards tab shows `victoria-metrics/dashboards/`: **Screens**, per screen and for the render pool, and **Kiosks**, each
+touchscreen kiosk's last report, nightly update, restarts, connections, memory and disk; try a query
 in vmui before changing one, as CI checks every query parses. The ingest paths on both hosts take
 `Authorization: Bearer <LOGS_INGEST_TOKEN>`.
 
