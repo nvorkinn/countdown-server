@@ -10,8 +10,9 @@
 # their Debian packages, so this entry only covers fluent-bit. Goes away with the next fluent-bit release.
 CVE-2026-124851 exp:2026-12-15
 
-# fluent-bit: libssl3t64 3.5.9-1~deb13u1 (denial of service through an unbounded QUIC frame), fixed in Debian as
-# 3.5.10-1~deb13u1 but not in fluent/fluent-bit:5.2.1, still the newest release and distroless, as above. Fluent Bit
+# fluent-bit: libssl3t64 3.5.9-1~deb13u1 (denial of service through an unbounded QUIC frame, and through a memory leak
+# in QUIC), both fixed in Debian as 3.5.10-1~deb13u1 but not in fluent/fluent-bit:5.2.1, still the newest release and distroless, as above. Fluent Bit
 # here speaks no QUIC. The broker and sqlite-web images upgrade to the fix (their APT_UPGRADES build arg), so this
 # entry only covers fluent-bit.
 CVE-2026-107494 exp:2026-12-19
+CVE-2026-124709 exp:2026-12-19
