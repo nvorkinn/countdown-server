@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 
 [[package]]
@@ -237,7 +237,7 @@ requires-dist = [{ name = "pydantic" }]
 [package.metadata.requires-dev]
 dev = [
     { name = "jsonschema", specifier = ">=4.25" },
-    { name = "openapi-codegen", extras = ["yaml"], git = "https://github.com/nvorkinn/openapi-codegen?tag=v2.2.0" },
+    { name = "openapi-codegen", extras = ["yaml"], git = "https://github.com/nvorkinn/openapi-codegen?tag=v2.3.0" },
     { name = "pre-commit" },
     { name = "pyicumessageformat", specifier = ">=1.0.0" },
     { name = "pytest", specifier = ">=8.4" },
@@ -248,6 +248,7 @@ dev = [
 name = "countdown-server"
 version = "0.0.0"
 source = { virtual = "." }
+default-groups = ["dev", "lint"]
 dependencies = [
     { name = "alembic" },
     { name = "click" },
