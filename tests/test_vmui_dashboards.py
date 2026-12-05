@@ -55,8 +55,11 @@ def test_every_panel_has_queries_an_alias_for_each_and_a_width_vmui_allows(path)
 
 @pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.stem)
 def test_every_query_reads_countdown_series(path):
-    """Every query names a countdown.* series (countdown's otlp_publisher and pool_metrics) or a kiosk_* one (the
-    kiosks' health reports, routes/kiosk_health.py)."""
+    """Every query names a countdown.* series or a kiosk_* one.
+
+    countdown.* are countdown's otlp_publisher and pool_metrics; kiosk_* are the kiosks' health reports
+    (routes/kiosk_health.py).
+    """
     for panel in _panels(path):
         for expr in panel["expr"]:
             assert re.search(r"\bcountdown\.[a-z_.]+|\bkiosk_[a-z_]+", expr), expr
