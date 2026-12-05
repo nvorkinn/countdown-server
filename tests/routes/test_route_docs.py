@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from broker import ROUTE_DOCS_PATH
+from broker.api_docs import ROUTE_DOCS_PATH
 
 DOC_PAGES = ["/apidoc/openapi.json", "/apidoc/swagger/", "/apidoc/redoc/", "/apidoc/scalar/"]
 

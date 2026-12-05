@@ -341,8 +341,9 @@ fields they don't know.
 - **`/apidoc`** lists every route the broker serves, with its methods, path parameters and its view's docstring, as
   [SpecTree](https://github.com/0b01001001/spectree) builds it from the registered blueprints: `/apidoc/swagger/`,
   `/apidoc/redoc/` or `/apidoc/scalar/`, and the OpenAPI document at `/apidoc/openapi.json`. It's on the settings site,
-  for anyone signed in (also on `scripts/dev_server.py`'s). It has no request or response schemas yet: the routes
-  shared with other repositories are specified in countdown-api's `store.yaml`. On the host,
+  for anyone signed in (also on `scripts/dev_server.py`'s). A JSON route declares its request and response schemas
+  with `@spec.validate`, which enforces them: see `broker/api_docs.py`. The routes shared with other repositories are
+  specified in countdown-api's `store.yaml` as well. On the host,
   `docker exec countdown-server flask --app wsgi routes` lists the same routes in a terminal.
 - **`GET /about`** is a public page about the display (no login), with pictures in `broker/static/display/`.
 - **`GET /api/status/devices`** lists every device's `device_name`, `created_at`, `paired_at` and `last_seen_at`, for a
