@@ -1,19 +1,17 @@
 """countdown-server: a Flask app that pairs screens with their owners, keeps their settings and serves their frames.
 
-Every route it serves is listed at /apidoc (/apidoc/swagger/, /apidoc/redoc/, /apidoc/scalar/ and the OpenAPI
-document, /apidoc/openapi.json), from the routes registered here and their views' docstrings, for anyone signed in.
+Every route it serves is listed at /apidoc, with the schemas its JSON routes declare (api_docs.py).
 """
 
 import os
 
 import redis
-from flask import Flask, request
-from spectree import SpecTree
+from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import cli, config, cors, log_format, request_log
+from . import api_docs, cli, config, cors, log_format, request_log
 from . import db as db_module
-from .auth import current_user, current_username
+from .auth import current_username
 from .routes import (
     account,
     apple_music_link,
@@ -105,7 +103,7 @@ def create_app() -> Flask:
     app.register_blueprint(frames.bp)
     app.register_blueprint(status.bp)
 
-    _register_route_docs(app)
+    api_docs.init_app(app)
 
     app.cli.add_command(cli.devices)
     app.cli.add_command(cli.weather)
@@ -113,22 +111,3 @@ def create_app() -> Flask:
     app.cli.add_command(cli.store)
 
     return app
-
-
-ROUTE_DOCS_PATH = "apidoc"
-
-
-def _register_route_docs(app: Flask) -> None:
-    """Serve the docs of every route the app serves, at /apidoc, built from app.url_map and the views' docstrings.
-
-    Only for someone signed in. Caddy sends /apidoc on the settings site through the login, and the screens' API
-    doesn't serve it, but the app checks too, as require_user does.
-    """
-    spec = SpecTree("flask", title="countdown-server", version="0.0.0", path=ROUTE_DOCS_PATH)
-    spec.register(app)
-
-    @app.before_request
-    def require_user_for_route_docs() -> tuple[str, int] | None:
-        if request.path.startswith(f"/{ROUTE_DOCS_PATH}/") and current_user() is None:
-            return "Sign in required.", 401
-        return None
