@@ -94,6 +94,12 @@ spec = SpecTree(
     version="0.0.0",
     path=ROUTE_DOCS_PATH,
     validation_error_status=400,
+    # What the docs show as a request's 400: the API's own error, which _before makes it.
+    validation_error_model=ErrorBody,
+    # Otherwise SpecTree resolves each view's annotations on every call, to pass it the parsed request by them: the
+    # views here annotate their return with flask.typing's ResponseReturnValue, which only resolves under type checking
+    # (a NameError), and read the request with parsed_json instead.
+    annotations=False,
     before=_before,
     after=_after,
 )
