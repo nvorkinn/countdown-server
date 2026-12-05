@@ -149,6 +149,7 @@ jobs:
       # Into the runner's Docker, for the steps below. Each image's layers are kept in the Actions cache (its own
       # scope, every stage's: mode=max), so an image whose inputs haven't changed builds in seconds: without it every
       # run compiled Caddy with xcaddy again (~60s of Go), though its versions are pinned and change only on a bump.
+      # Only pushes to main write it: a PR's layers would serve little more than that PR and crowd main's out.
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -158,7 +159,7 @@ jobs:
           provenance: false
           sbom: false
           cache-from: type=gha,scope=image-${{ matrix.image }}
-          cache-to: type=gha,scope=image-${{ matrix.image }},mode=max
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,scope=image-{0},mode=max', matrix.image) || '' }}
           build-args: |
             DBIP_VERSION=${{ steps.geodata.outputs.dbip }}
             PLACES_VERSION=${{ steps.geodata.outputs.places }}
