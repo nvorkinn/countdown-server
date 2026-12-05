@@ -7,6 +7,9 @@ FROM python:3.14-slim
 # Debian's security fixes the base image hasn't been rebuilt on yet, then sqlite-web, then pip goes: nothing runs it
 # after the install, and Trivy flags the copies of msgpack, setuptools and urllib3 inside it.
 COPY requirements.txt /tmp/requirements.txt
+# APT_UPGRADES (a hash of the base image's pending Debian upgrades, from the workflows) rebuilds this layer when one
+# ships: without it the build cache kept an upgrade from before a fix, OpenSSL's 3.5.10 among them.
+ARG APT_UPGRADES
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt && rm /tmp/requirements.txt \
     && python -m pip uninstall --yes pip \

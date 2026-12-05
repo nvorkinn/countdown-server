@@ -110,6 +110,17 @@ jobs:
         if: matrix.context == '.'
         run: python3 scripts/fetch_geodata.py versions | tee -a "$GITHUB_OUTPUT"
 
+      # The Debian upgrades waiting in the image's python base, hashed (APT_UPGRADES): the layer that applies them is
+      # rebuilt when this changes, rather than coming from the cache with an upgrade from before a security fix.
+      - name: Pending Debian upgrades
+        id: apt
+        if: matrix.context == '.' || matrix.context == 'sqlite-web'
+        env:
+          DOCKERFILE: ${{ matrix.context }}/Dockerfile
+        run: |
+          base="$(awk '$1 == "FROM" && $2 ~ /^python:/ && NF == 2 { b = $2 } END { print b }' "$DOCKERFILE")"
+          echo "upgrades=$(docker run --rm "$base" sh -c 'apt-get update -qq && apt list --upgradable 2>/dev/null' | sha256sum | cut -c1-16)" | tee -a "$GITHUB_OUTPUT"
+
       # BuildKit's own attestations are pushed beside the image as extra (unknown/unknown platform) manifests in the
       # index of this digest; the join below keeps them, so a pull on either host still picks its own platform's image.
       - name: Build and push by digest
@@ -135,6 +146,7 @@ jobs:
             ZCTA_SHAPES_VERSION=${{ steps.geodata.outputs.zcta_shapes }}
             MTA_VERSION=${{ steps.geodata.outputs.mta }}
             LAMETRO_VERSION=${{ steps.geodata.outputs.lametro }}
+            APT_UPGRADES=${{ steps.apt.outputs.upgrades }}
 
       - name: Keep the digest for the join
         env:
