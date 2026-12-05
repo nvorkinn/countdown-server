@@ -22,11 +22,6 @@ from broker.clients.image_models import media_type
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
 
-# spec.validate resolves a view's annotations each time it's called, and flask.typing's ResponseReturnValue only
-# resolves under type checking (it names Headers and the like that way): a type alias's value is worked out only when
-# asked for, so the view it guards is annotated with this.
-type Answer = ResponseReturnValue
-
 bp = Blueprint("backgrounds", __name__)
 
 # The contract's BackgroundDigest: a SHA-256 in lower-case hex.
@@ -39,7 +34,7 @@ IMMUTABLE = "public, max-age=31536000, immutable"
 # The picture itself (200) is bytes, so only the errors have a model. The digest stays the view's to check: SpecTree
 # validates no path, and one that isn't a digest is no such background (404), not a bad request.
 @spec.validate(resp=Responses(HTTP_200=None, HTTP_404=ErrorBody, HTTP_503=ErrorBody))
-def background_image(digest: str) -> Answer:
+def background_image(digest: str) -> ResponseReturnValue:
     """Answer the background (WebP, or JPEG if older); 404 for no such picture or not a digest, 503 if Redis is down."""
     if not DIGEST.fullmatch(digest):
         return jsonify(error="no such background"), 404
