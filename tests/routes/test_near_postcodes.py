@@ -126,3 +126,32 @@ def test_it_is_a_502_when_postcodes_io_fails_logging_no_position(device, caplog)
     assert response.status_code == 502
     assert response.get_json()["error"]
     assert str(POSITION["latitude"]) not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [({"latitude": 51.5}, "longitude"), ({"latitude": 51.5, "longitude": -0.1, "accuracy": float("inf")}, "accuracy")],
+)
+@responses.activate
+def test_the_400_names_what_is_wrong(device, body, field):
+    response = device.post(NEAR, json=body)
+
+    assert response.status_code == 400
+    assert response.get_json()["error"].startswith(f"{field}: ")
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_a_form_is_not_a_position(device):
+    response = device.post(NEAR, data={"latitude": "51.5", "longitude": "-0.1"})
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]
+    assert len(responses.calls) == 0
+
+
+def test_the_route_docs_have_its_request_and_answers(client):
+    operation = client.get("/apidoc/openapi.json").get_json()["paths"][NEAR]["post"]
+
+    assert "requestBody" in operation
+    assert set(operation["responses"]) >= {"200", "400", "502"}

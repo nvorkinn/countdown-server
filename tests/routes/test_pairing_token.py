@@ -94,7 +94,25 @@ def test_a_different_secret_does_not_pair_with_the_device(app, client, register_
 
 @pytest.mark.parametrize("token", ["", "short", "z" * 64, "A" * 64, None, 5])
 def test_a_malformed_token_is_refused(client, token):
-    assert client.post("/pair/token", json={"token": token}).status_code == 400
+    response = client.post("/pair/token", json={"token": token})
+
+    assert (response.status_code, response.get_json()) == (400, {"status": "invalid"})
+
+
+@pytest.mark.parametrize(
+    "request_kwargs", [{}, {"json": {}}, {"json": ["token"]}, {"data": {"token": "a" * 64}}], ids=repr
+)
+def test_a_body_that_isnt_a_token_is_invalid_too(client, request_kwargs):
+    response = client.post("/pair/token", **request_kwargs)
+
+    assert (response.status_code, response.get_json()) == (400, {"status": "invalid"})
+
+
+def test_the_route_docs_have_the_pairing_requests_body_and_answers(client):
+    operation = client.get("/apidoc/openapi.json").get_json()["paths"]["/pair/token"]["post"]
+
+    assert "requestBody" in operation
+    assert set(operation["responses"]) >= {"200", "202", "400", "409"}
 
 
 def test_pairing_by_token_needs_the_login_proxy_header(anonymous_client, register_device):

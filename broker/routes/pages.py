@@ -3,12 +3,15 @@
 import logging
 import re
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from countdown_api import keys as store_keys
-from flask import Blueprint, Response, current_app, g, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, Response, current_app, g, json, jsonify, redirect, render_template, request, url_for
+from pydantic import BaseModel, Field
 from redis import Redis, RedisError
 
+from broker.api_docs import ErrorBody, parsed_json, spec
+from broker.api_docs import Response as Schemas
 from broker.auth import (
     current_groups,
     current_user,
@@ -47,6 +50,7 @@ from broker.models import (
     WEATHER_DESIGNS,
     Device,
     DeviceConfig,
+    DeviceType,
     GitHubToken,
     GlowmarktCredentials,
     ParcelKey,
@@ -90,12 +94,39 @@ if TYPE_CHECKING:
     from countdown_api.models import NoticeBoardAddress
     from flask.typing import ResponseReturnValue
 
-    from broker.models import DeviceType, Layout
+    from broker.models import Layout
 
 bp = Blueprint("pages", __name__)
 logger = logging.getLogger(__name__)
 
 PAIRING_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+class PairingTokenRequest(BaseModel):
+    """What the pairing page sends: the token in the screen's QR code, 64 lower-case hex digits."""
+
+    token: Annotated[str, Field(pattern=PAIRING_TOKEN_RE.pattern)]
+
+
+class PairingStatus(BaseModel):
+    """Not paired (yet): waiting for the screen to register (202), someone else's (409), or not a token (400)."""
+
+    status: Literal["waiting", "taken", "invalid"]
+
+
+class Paired(BaseModel):
+    """Paired: the screen's type and id, for where the pairing page goes next."""
+
+    status: Literal["paired"]
+    type: DeviceType
+    device_id: str
+
+
+class ScreenName(BaseModel):
+    """A screen's name as saved (empty for none), and what the pages now call the screen."""
+
+    name: str
+    label: str
 
 
 def _subscriptions() -> dict[str, set[str]]:
@@ -376,16 +407,29 @@ def _render_pair(error: str | None, token: str = "", code: str = "") -> str:
     return render_template(template, error=error, token=token, code=code)
 
 
+def _invalid_token(_request: object, response: Response | None, error: Exception | None, *_: object) -> None:
+    """Answer a body that isn't a pairing token as the pairing page expects: {"status": "invalid"}, a 400."""
+    if error is not None and response is not None:
+        response.set_data(json.dumps({"status": "invalid"}))
+
+
 @bp.post("/pair/token")
 @require_user_id
+@spec.validate(
+    json=PairingTokenRequest,
+    resp=Schemas(HTTP_200=Paired, HTTP_202=PairingStatus, HTTP_400=PairingStatus, HTTP_409=PairingStatus),
+    before=_invalid_token,
+)
 def pair_by_token(user_id: str) -> ResponseReturnValue:
     """Pair the signed-in user with the device a pairing token is for.
 
     The pairing page polls this: 200 once the user is paired, 202 while the device hasn't registered yet,
     409 if someone else owns it. The token is 256 random-looking bits, so there's nothing to throttle.
     """
-    token = (request.get_json(silent=True) or {}).get("token", "")
-    if not isinstance(token, str) or not PAIRING_TOKEN_RE.match(token):
+    try:
+        token = parsed_json(PairingTokenRequest).token
+    except TypeError:
+        # A form's body, which SpecTree leaves unread rather than check as JSON.
         return jsonify(status="invalid"), 400
     status = pairing.pair_by_token(user_id, token)
     if status != "paired":
@@ -753,6 +797,7 @@ def _address(config: DeviceConfig, postcode: str) -> tuple[NoticeBoardAddress | 
 @bp.route("/device/name", methods=["GET", "POST"], defaults={"device_id": None})
 @bp.route("/device/<device_id>/name", methods=["GET", "POST"])
 @require_paired_user
+@spec.validate(resp=Schemas(HTTP_200=ScreenName, HTTP_400=ErrorBody))
 def name_screen() -> ResponseReturnValue:
     """Save the screen's name on its own (POST, from the title of its settings page), or redirect to that page (GET).
 

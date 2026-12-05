@@ -7,11 +7,13 @@ bus stops near it, or New York's subway stations, or LA Metro's rail stations an
 say where someone lives: none of them is logged.
 """
 
-import math
-from typing import TYPE_CHECKING, Any, TypeGuard
+from typing import TYPE_CHECKING, Annotated, Any
 
-from flask import Blueprint, current_app, jsonify, request
+from countdown_api.models import NearbyPostcode, NearbyStopResult, NearPostcodesRequest, Postcode
+from flask import Blueprint, current_app, jsonify
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
+from broker.api_docs import ErrorBody, Response, parsed_json, parsed_query, spec
 from broker.auth import require_paired_device_or_user
 from broker.clients import kartverket, postcodes_io, zippopotam
 from broker.services import stops, us_zips
@@ -33,8 +35,36 @@ MAX_LONGITUDE = 180
 MAX_POSTCODE_LENGTH = 10
 
 
+class NearPostcodesBody(NearPostcodesRequest):
+    """The contract's NearPostcodesRequest, taken strictly: its numbers JSON's, never text, booleans or infinity."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class NearbyPostcodes(RootModel[list[NearbyPostcode]]):
+    """The postcodes nearPostcodes found, the best first."""
+
+
+class PostcodeQuery(BaseModel):
+    """What lookupPostcode takes: the postcode as typed."""
+
+    postcode: Annotated[str, Field(min_length=1, max_length=MAX_POSTCODE_LENGTH)]
+
+
+class PositionQuery(BaseModel):
+    """What stopsNear takes: a position, in degrees."""
+
+    latitude: Annotated[float, Field(ge=-MAX_LATITUDE, le=MAX_LATITUDE)]
+    longitude: Annotated[float, Field(ge=-MAX_LONGITUDE, le=MAX_LONGITUDE)]
+
+
+class NearbyStops(RootModel[list[NearbyStopResult]]):
+    """The stops stopsNear found, nearest first; none (502) when TfL couldn't be asked."""
+
+
 @bp.post("/api/postcodes/near")
 @require_paired_device_or_user
+@spec.validate(json=NearPostcodesBody, resp=Response(HTTP_200=NearbyPostcodes, HTTP_400=ErrorBody, HTTP_502=ErrorBody))
 def near_postcodes() -> ResponseReturnValue:
     """Return the UK postcodes or US ZIP codes nearest the position sent, nearest first (NearbyPostcode each).
 
@@ -44,15 +74,13 @@ def near_postcodes() -> ResponseReturnValue:
     The body is a NearPostcodesRequest: a position, as a phone's browser finds its own, and how sure it is. None
     outside the UK and the US. 400 for a body that isn't one, 502 if postcodes.io couldn't be asked.
     """
-    body = request.get_json(silent=True)
-    if not isinstance(body, dict) or set(body) - {"latitude", "longitude", "accuracy"}:
-        body = {}
-    position = _position(body.get("latitude"), body.get("longitude"))
-    accuracy = body.get("accuracy", 0)
-    if position is None or not _is_number(accuracy) or accuracy < 0:
+    try:
+        body = parsed_json(NearPostcodesBody)
+    except TypeError:
+        # A form's body, which SpecTree leaves unread rather than check as JSON.
         return jsonify(error="send latitude and longitude in degrees, and accuracy in metres if known"), 400
     try:
-        return jsonify(_postcodes_near(*position, accuracy))
+        return jsonify(_postcodes_near(body.latitude, body.longitude, body.accuracy or 0))
     except postcodes_io.PostcodesUnavailableError:
         return jsonify(error="couldn't ask postcodes.io for the postcodes nearby"), 502
 
@@ -91,14 +119,17 @@ def _postcodes_near(latitude: float, longitude: float, accuracy: float) -> list[
 
 @bp.get("/api/postcodes/lookup")
 @require_paired_device_or_user
+@spec.validate(
+    query=PostcodeQuery,
+    resp=Response(HTTP_200=Postcode, HTTP_400=ErrorBody, HTTP_404=ErrorBody, HTTP_502=ErrorBody),
+)
 def lookup_postcode() -> ResponseReturnValue:  # noqa: PLR0911 -- an answer per way it can end
     """Return where the UK or Norwegian ?postcode=, or the US ZIP code, is (the contract's Postcode).
 
     400 for one that's neither, 404 for one that doesn't exist (or has no position), 502 if its source couldn't be
     asked.
     """
-    typed = request.args.get("postcode", "")
-    postcode = normalize_postcode(typed) if len(typed) <= MAX_POSTCODE_LENGTH else None
+    postcode = normalize_postcode(parsed_query(PostcodeQuery).postcode)
     if not postcode:
         return jsonify(error="send a UK or Norwegian postcode, or a US ZIP code"), 400
     if postcode_country(postcode) == "US":
@@ -154,20 +185,16 @@ def _lookup_zip(zip_code: str) -> ResponseReturnValue:
 
 @bp.get("/api/stops/near")
 @require_paired_device_or_user
+@spec.validate(query=PositionQuery, resp=Response(HTTP_200=NearbyStops, HTTP_502=NearbyStops))
 def stops_near() -> ResponseReturnValue:
     """Return the stops near ?latitude=&longitude=, nearest first (NearbyStopResult each): London's, NY's or LA's.
 
     [] outside TfL's area, New York and Los Angeles; 400 for a position that isn't one, 502 with none if TfL couldn't be
     asked.
     """
+    position = parsed_query(PositionQuery)
     try:
-        position = _position(float(request.args.get("latitude", "")), float(request.args.get("longitude", "")))
-    except ValueError:
-        position = None
-    if position is None:
-        return jsonify(error="send latitude and longitude in degrees"), 400
-    try:
-        return jsonify(stops.near(*position))
+        return jsonify(stops.near(position.latitude, position.longitude))
     except Exception as e:  # noqa: BLE001 -- any failure is TfL's, and answered the same
         # Not the error's text, which quotes the URL: the position, and the TfL key.
         current_app.logger.warning("Couldn't list the stops near a position: %s", _reason(e))
@@ -179,20 +206,3 @@ def _reason(error: Exception) -> str:
     response = getattr(error, "response", None)
     status = getattr(response, "status_code", None)
     return f"{type(error).__name__} {status}" if status is not None else type(error).__name__
-
-
-def _is_number(value: Any) -> TypeGuard[float]:  # noqa: ANN401 -- whatever the JSON had
-    """Whether a JSON value is a finite number (not a boolean)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def _position(latitude: Any, longitude: Any) -> tuple[float, float] | None:  # noqa: ANN401 -- whatever was sent
-    """Return a latitude and longitude in degrees as a position, or None if they aren't one."""
-    if not (
-        _is_number(latitude)
-        and _is_number(longitude)
-        and abs(latitude) <= MAX_LATITUDE
-        and abs(longitude) <= MAX_LONGITUDE
-    ):
-        return None
-    return float(latitude), float(longitude)
