@@ -201,7 +201,12 @@ def for_store(device: Device) -> ConfigResponse | None:
 # the US's America/New_York is only for one that can't be placed. A screen with stops and no postcode is in its first
 # stop's city: a US source has that city's zone.
 COUNTRY_ZONES = {"GB": "Europe/London", "NO": "Europe/Oslo", "US": "America/New_York"}
-SOURCE_ZONES = {"tfl": "Europe/London", "entur": "Europe/Oslo", "mta": "America/New_York"}
+SOURCE_ZONES = {
+    "tfl": "Europe/London",
+    "entur": "Europe/Oslo",
+    "mta": "America/New_York",
+    "lametro": "America/Los_Angeles",
+}
 
 
 def timezone(postcode: str, stop_ids: list[str]) -> str:

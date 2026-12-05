@@ -106,6 +106,8 @@ def _subscriptions() -> dict[str, set[str]]:
         "entur": set(),
         # New York's subway stations (MTA:<station>), for the MTA's departures and its service alerts.
         "mta": set(),
+        # LA Metro's rail stations and bus stops (LAMETRO:rail:<station>, LAMETRO:bus:<stop>), for its departures.
+        "lametro": set(),
         "weather": set(),
         "glow": set(),
         "spotify": set(),

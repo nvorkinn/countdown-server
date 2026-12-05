@@ -75,7 +75,10 @@ def version_of(built: EpaperConfig | TouchscreenConfig) -> str:
 def _arrivals(config: DeviceConfig, value: Arrivals) -> str | None:
     for stop in value.stops:
         if not stop.id or stops.source_of(stop.id) != stop.source:
-            return "each stop's source must be its id's: entur for an NSR: id, mta for an MTA: id, tfl for any other"
+            return (
+                "each stop's source must be its id's: entur for an NSR: id, mta for an MTA: id, lametro for a LAMETRO: "
+                "id, tfl for any other"
+            )
     config.tfl_stop_ids = [stop.id for stop in value.stops]
     # A device from before the switch sends none: it keeps what's saved.
     if value.group_by_route is not None:

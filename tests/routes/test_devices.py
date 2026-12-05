@@ -285,6 +285,10 @@ def test_the_config_gives_each_stop_its_source(app, client, register_device):
         # One the data doesn't have is New York's.
         ("99999", [], "US", "America/New_York"),
         ("", ["MTA:127"], None, "America/New_York"),
+        # LA Metro's stops are in Los Angeles: a screen with them and no ZIP code keeps Pacific time.
+        ("", ["LAMETRO:bus:3976", "MTA:127"], None, "America/Los_Angeles"),
+        ("", ["LAMETRO:rail:80122S"], None, "America/Los_Angeles"),
+        ("10036", ["LAMETRO:rail:80122S"], "US", "America/New_York"),
     ],
 )
 def test_the_config_time_zone_follows_postcode_then_first_stop(
