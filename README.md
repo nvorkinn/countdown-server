@@ -204,26 +204,17 @@ The weather also carries the place's backgrounds so far (`background`, `v1:backg
 of the day, each named by its SHA-256. The screen loads each as a plain image from **`GET /api/backgrounds/<digest>`**
 (`broker/routes/backgrounds.py`), which takes no secret (an `<img>` can't send one) and is cached as immutable.
 
-**Health reports.** A touchscreen kiosk reports its health every 15 minutes or so and after each nightly update:
-**`POST /api/devices/health`** (`KioskHealthReport`, `204`; an e-paper screen, which reports with its poll, is a
-`409`) carries its versions (running, installed for the next restart, latest, failed), its last nightly update and its
-result, its kiosk-server restarts and Chromium watchdog firings, its Home Assistant and Spotify connections, its
-uptime, memory and free space on `/data`, and the warnings and errors it logged since its last report
-(`broker/routes/kiosk_health.py`). Nothing is stored here: like a screen's poll, it's forwarded in the background
-(`broker/services/telemetry.py`), and a failure never fails the report:
+**Health reports.** A touchscreen kiosk pings every 15 minutes or so: **`POST /api/devices/health`**
+(`KioskHealthReport`, `204`; an e-paper screen, which reports with its poll, is a `409`) carries the version it runs
+and, when its last nightly update failed or was rolled back and it hasn't reported that yet, the failure with the
+update's journal lines (`broker/routes/kiosk_health.py`). Nothing is stored here: like a screen's poll, it's forwarded
+in the background (`broker/services/telemetry.py`), and a failure never fails the report:
 
-- to VictoriaMetrics, one `kiosk,device_id=<id>` line: `uptime_s`, `memory_available_bytes`, `memory_total_bytes`,
-  `data_free_bytes`, `kiosk_server_restarts`, `watchdog_restarts`, `update_behind` (1 while a newer version than the
-  running one is released), `update_installed` (1 while one waits for a restart), `failed_versions`, `events`,
-  `home_assistant_up` and `spotify_up` (1 connected, 0 not; none while off), and after its first nightly run
-  `nightly_at` (Unix seconds) and `nightly_ok` (0 after a failed or rolled back update). vmui names them
-  `kiosk_<field>`. The alerts read these: no report for 12 hours (the last `kiosk_uptime_s`), `time() -
-  kiosk_nightly_at` over 26 hours, `kiosk_update_behind` at 1 for two days, `kiosk_nightly_ok` at 0 or
-  `kiosk_failed_versions` going up, and `kiosk_kiosk_server_restarts` up by more than 3 in an hour;
-- to VictoriaLogs, as `service=countdown-kiosk`, `host=<device id>`: a heartbeat line (level `info`, `event=heartbeat`,
-  with `version`, `version_installed`, `version_latest`, `versions_failed`, `nightly_at`, `nightly_result`, the
-  connections, restarts and uptime as fields), then each warning and error at its own level and time, with its
-  systemd `unit` when it has one.
+- to VictoriaMetrics, one `kiosk,device_id=<id> up=1i` line a report (vmui's `kiosk_up`), so its last sample is when
+  the kiosk was last seen;
+- to VictoriaLogs, only with a failed update, as `service=countdown-kiosk`, `host=<device id>`: an `info` line saying
+  which version failed and how, then each of the update's journal lines at its own level and time, with its systemd
+  `unit`; every line carries the failed `version` and the `update_result` (`failed` or `rolled_back`).
 
 ## Pairing and settings
 
@@ -602,18 +593,18 @@ alpine tar -xzf /backup/<file> -C /data`) and start it again. Caddy's certificat
 
 ### Logs
 
-Fluent Bit tails every container's log and ships it to VictoriaLogs, which keeps a week. The broker posts the
-screens' logs there itself (`service=countdown-esp32`, `host=<device id>`), and the kiosks' heartbeats and warnings
-(`service=countdown-kiosk`). Our own services write JSON lines with
-`level` and `_msg`; every record gets `service` (for containers, the container name) and `host`. Browse at
-`https://logs.countdown.run/select/vmui` (Pocket ID group `admins` only), e.g. `{service="countdown-server"}`.
+Fluent Bit tails every container's log and ships it to VictoriaLogs, which keeps a week. The broker posts the screens'
+logs there itself (`service=countdown-esp32`, `host=<device id>`), and the kiosks' failed updates
+(`service=countdown-kiosk`). Our own services write JSON lines with `level` and `_msg`; every record gets `service` (for
+containers, the container name) and `host`. Browse at `https://logs.countdown.run/select/vmui` (Pocket ID group `admins`
+only), e.g. `{service="countdown-server"}`.
 
 ### Metrics
 
-VictoriaMetrics keeps a month of pushed metrics: the screens' and the kiosks' (`kiosk_*`, via the broker), and the render pool's OTLP
-metrics and the host's (via Fluent Bit). Browse at `https://metrics.countdown.run/vmui/` (group `admins` only). Its
-Dashboards tab shows `victoria-metrics/dashboards/` (one, **Screens**, per screen and for the render pool); try a query
-in vmui before changing one, as CI checks every query parses. The ingest paths on both hosts take
+VictoriaMetrics keeps a month of pushed metrics: the screens' and the kiosks' pings (`kiosk_up`, via the broker), and
+the render pool's OTLP metrics and the host's (via Fluent Bit). Browse at `https://metrics.countdown.run/vmui/` (group
+`admins` only). Its Dashboards tab shows `victoria-metrics/dashboards/` (one, **Screens**, per screen and for the render
+pool); try a query in vmui before changing one, as CI checks every query parses. The ingest paths on both hosts take
 `Authorization: Bearer <LOGS_INGEST_TOKEN>`.
 
 ### Database

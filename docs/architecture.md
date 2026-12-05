@@ -241,7 +241,8 @@ sequenceDiagram
 - The broker reads the frame's 48 KB only for a `200`. It keeps no copy: with no record (Redis restarted, say) the
   screen gets a `404` and keeps its picture until the pool draws it again, within the minute.
 - The screen's logs and metrics are forwarded to VictoriaLogs and VictoriaMetrics in the background
-  (`broker/services/telemetry.py`), as a touchscreen kiosk's health reports are (`POST /api/devices/health`).
+  (`broker/services/telemetry.py`), as a touchscreen kiosk's pings and failed updates' logs are
+  (`POST /api/devices/health`).
 - `devices.last_seen_at` and `display_last_seen_at` move with the screen's calls, at most once a minute.
 
 ## Saving settings
