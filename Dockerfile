@@ -34,7 +34,7 @@ FROM fetch AS lametro
 ARG LAMETRO_VERSION
 RUN python /fetch_geodata.py lametro /geodata
 
-FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
 # The Python .python-version pins, which the tests run on (Renovate leaves its minor version alone).
 FROM python:3.14-slim
