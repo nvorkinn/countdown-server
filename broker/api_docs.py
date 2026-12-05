@@ -14,8 +14,8 @@ before their request is looked at:
 The schemas are enforced, not just documented:
 
 - A request that doesn't match its schema (json, query, headers...) never reaches the view: it's a 400
-  {"error": "..."}, the API's usual error, naming each field that's wrong. The view reads the parsed request from
-  `request.context.json` (`.query`, `.headers`...).
+  {"error": "..."}, the API's usual error, naming each field that's wrong. The view reads the parsed request with
+  `parsed_json(SomeModel)` (or parsed_query), typed as the model, rather than SpecTree's untyped `request.context`.
 - A response is checked against the model its status declares. One that doesn't match is a 500, and logged, as it's
   the broker's bug, not the caller's. A status the route doesn't declare, or declares as None, isn't checked: so give
   a status a model only if every response the view answers with it matches.
@@ -34,7 +34,7 @@ from broker.auth import current_user
 if TYPE_CHECKING:
     from flask import Response as FlaskResponse
 
-__all__ = ["ROUTE_DOCS_PATH", "ErrorBody", "Response", "init_app", "spec"]
+__all__ = ["ROUTE_DOCS_PATH", "ErrorBody", "Response", "init_app", "parsed_json", "parsed_query", "spec"]
 
 ROUTE_DOCS_PATH = "apidoc"
 
@@ -43,6 +43,25 @@ class ErrorBody(BaseModel):
     """The body of the API's errors: what's wrong, for a person to read."""
 
     error: str
+
+
+def _parsed[M: BaseModel](part: str, model: type[M]) -> M:
+    context = request.context  # ty: ignore[missing-attribute] -- SpecTree sets it on the request it validated
+    value = getattr(context, part)
+    if not isinstance(value, model):
+        msg = f"the request's {part} wasn't validated as {model.__name__}: is the view decorated with spec.validate?"
+        raise TypeError(msg)
+    return value
+
+
+def parsed_json[M: BaseModel](model: type[M]) -> M:
+    """Return the request's JSON body as `@spec.validate(json=model)` parsed it."""
+    return _parsed("json", model)
+
+
+def parsed_query[M: BaseModel](model: type[M]) -> M:
+    """Return the request's query string as `@spec.validate(query=model)` parsed it."""
+    return _parsed("query", model)
 
 
 def _describe(errors: list[dict[str, Any]]) -> str:

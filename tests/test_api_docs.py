@@ -1,10 +1,10 @@
 """How a route's declared schemas are enforced (broker/api_docs.py), on a blueprint of its own."""
 
 import pytest
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify
 from pydantic import BaseModel, Field
 
-from broker.api_docs import ErrorBody, Response, spec
+from broker.api_docs import ErrorBody, Response, parsed_json, parsed_query, spec
 from broker.auth import require_user
 
 
@@ -26,7 +26,7 @@ bp = Blueprint("schema_test", __name__, url_prefix="/schema-test")
 @bp.post("/greet")
 @spec.validate(json=Greeting, resp=Response(HTTP_200=Greeted, HTTP_409=ErrorBody))
 def greet():
-    name = request.context.json.name
+    name = parsed_json(Greeting).name
     if name == "taken":
         return jsonify(error="that name is taken"), 409
     if name == "wrong":
@@ -39,14 +39,14 @@ def greet():
 @bp.get("/search")
 @spec.validate(query=Search, resp=Response(HTTP_200=None))
 def search():
-    return jsonify(q=request.context.query.q)
+    return jsonify(q=parsed_query(Search).q)
 
 
 @bp.post("/signed-in")
 @require_user
 @spec.validate(json=Greeting, resp=Response(HTTP_200=Greeted))
 def signed_in_greet():
-    return jsonify(greeting=f"hello {request.context.json.name}")
+    return jsonify(greeting=f"hello {parsed_json(Greeting).name}")
 
 
 @pytest.fixture
