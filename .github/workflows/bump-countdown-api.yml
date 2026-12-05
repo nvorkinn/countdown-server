@@ -1,7 +1,8 @@
 name: Bump countdown-api
 
-# Points vendor/countdown-api at countdown-api's main, on one fixed branch, chore/bump-countdown-api, and opens a PR for
-# it, or updates the one already open: every push to countdown-api's main lands on the same branch and PR. countdown-api
+# Points vendor/countdown-api at countdown-api's main, on one fixed branch, chore/bump-countdown-api, relocks uv.lock to
+# match (it records countdown-api's own dependencies, openapi-codegen's tag among them), and opens a PR for it, or updates
+# the one already open: every push to countdown-api's main lands on the same branch and PR. countdown-api
 # starts it with a `countdown-api-main` repository_dispatch (its dispatch-submodule-bumps.yml). It also runs when a
 # push to main moves the submodule, so a feature PR that brings its own bump closes the bot's PR once merged. It can
 # also be run by hand (Actions > Bump countdown-api > Run workflow).
@@ -40,6 +41,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # For `uv lock`, as in tests.yml.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
       - name: Move the submodule to countdown-api's main and open or update the PR
         env:
           GH_TOKEN: ${{ secrets.COUNTDOWN_API_BUMP_TOKEN }}
@@ -58,7 +62,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # The pins are set in the index alone (a gitlink): the submodule itself is never checked out.
+          # The pins are set in the index alone (a gitlink); the submodule is checked out only for `uv lock`, below.
           pin() { git update-index --cacheinfo "160000,$1,$SUBMODULE"; }
           new="$(git ls-remote "https://github.com/$UPSTREAM.git" refs/heads/main | cut -f1)"
           base="$(git rev-parse "origin/main:$SUBMODULE")"
@@ -66,14 +70,17 @@ jobs:
 
           if git rev-parse --verify --quiet "refs/remotes/origin/$BRANCH" >/dev/null; then
             git switch -C "$BRANCH" "origin/$BRANCH"
-            # Keep the PR mergeable. A conflict on the pin alone is settled with main's pin, as it is set anew below.
+            # Keep the PR mergeable. A conflict on the pin or uv.lock alone is settled with main's, as both are set anew
+            # below.
             if ! git merge --no-edit origin/main; then
-              if [ "$(git diff --name-only --diff-filter=U)" != "$SUBMODULE" ]; then
+              conflicts="$(git diff --name-only --diff-filter=U)"
+              if grep -qvxF -e "$SUBMODULE" -e uv.lock <<<"$conflicts"; then
                 git merge --abort
-                echo "::error::Merging main into $BRANCH conflicts beyond $SUBMODULE: merge it by hand."
+                echo "::error::Merging main into $BRANCH conflicts beyond $SUBMODULE and uv.lock: merge it by hand."
                 exit 1
               fi
-              pin "$base"
+              if grep -qxF "$SUBMODULE" <<<"$conflicts"; then pin "$base"; fi
+              if grep -qxF uv.lock <<<"$conflicts"; then git checkout --theirs uv.lock && git add uv.lock; fi
               git commit --no-edit
             fi
           else
@@ -83,6 +90,14 @@ jobs:
           if [ "$(git rev-parse "HEAD:$SUBMODULE")" != "$new" ]; then
             pin "$new"
             git commit -m "Point $SUBMODULE at countdown-api's main, ${new:0:7}"
+          fi
+
+          # uv.lock records countdown-api's dependencies, read from the submodule's pyproject.toml, so relock against the
+          # submodule as pinned. Otherwise `uv sync --locked` fails on the PR once those change.
+          git submodule update --init "$SUBMODULE"
+          uv lock
+          if ! git diff --quiet uv.lock; then
+            git commit -m "Relock uv.lock for $SUBMODULE at ${new:0:7}" uv.lock
           fi
 
           pr="$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
