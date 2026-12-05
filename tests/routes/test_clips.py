@@ -486,3 +486,31 @@ def test_the_clip_routes_answers_carry_the_cors_headers_failures_included(app, c
         )
         is None
     )
+
+
+def _schema(operation: dict, status: str) -> str:
+    return operation["responses"][status]["content"]["application/json"]["schema"]["$ref"]
+
+
+@pytest.mark.parametrize(
+    ("path", "method", "status", "model"),
+    [
+        ("/api/devices/clips/recipients", "get", "200", "ClipRecipients"),
+        ("/api/devices/clips", "post", "201", "ClipSent"),
+        ("/api/devices/clips", "post", "413", "ErrorBody"),
+        ("/api/devices/clips", "get", "200", "ClipInbox"),
+        ("/api/devices/clips/{id}/heard", "post", "404", "ErrorBody"),
+        ("/api/devices/clips/{id}", "delete", "503", "ErrorBody"),
+    ],
+)
+def test_the_clip_routes_answers_are_in_the_docs_as_the_contract_has_them(client, path, method, status, model):
+    operation = client.get("/apidoc/openapi.json").get_json()["paths"][path][method]
+
+    assert _schema(operation, status).startswith(f"#/components/schemas/{model}.")
+    assert {"409", "503"} <= set(operation["responses"])
+
+
+def test_a_clips_file_is_streamed_unchecked_so_has_no_schemas(client):
+    responses = client.get("/apidoc/openapi.json").get_json()["paths"]["/api/devices/clips/{id}/media"]["get"]
+
+    assert "400" not in responses["responses"]

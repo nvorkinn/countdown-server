@@ -16,6 +16,8 @@ The schemas are enforced, not just documented:
 - A request that doesn't match its schema (json, query, headers...) never reaches the view: it's a 400
   {"error": "..."}, the API's usual error, naming each field that's wrong. The view reads the parsed request with
   `parsed_json(SomeModel)` (or parsed_query), typed as the model, rather than SpecTree's untyped `request.context`.
+  SpecTree doesn't read a form's body (application/x-www-form-urlencoded, multipart) as JSON, so leaves it unchecked:
+  parsed_json raises BodyNotJsonError for one, which is a 400 too unless the view catches it to answer otherwise.
 - A response is checked against the model its status declares. One that doesn't match is a 500, and logged, as it's
   the broker's bug, not the caller's. A status the route doesn't declare, or declares as None, isn't checked: so give
   a status a model only if every response the view answers with it matches.
@@ -34,7 +36,16 @@ from broker.auth import current_user
 if TYPE_CHECKING:
     from flask import Response as FlaskResponse
 
-__all__ = ["ROUTE_DOCS_PATH", "ErrorBody", "Response", "init_app", "parsed_json", "parsed_query", "spec"]
+__all__ = [
+    "ROUTE_DOCS_PATH",
+    "BodyNotJsonError",
+    "ErrorBody",
+    "Response",
+    "init_app",
+    "parsed_json",
+    "parsed_query",
+    "spec",
+]
 
 ROUTE_DOCS_PATH = "apidoc"
 
@@ -45,9 +56,18 @@ class ErrorBody(BaseModel):
     error: str
 
 
+class BodyNotJsonError(Exception):
+    """A JSON route was sent a form, whose body SpecTree doesn't check: answered as a 400 (init_app)."""
+
+
+NOT_JSON = "send the body as JSON, with Content-Type: application/json"
+
+
 def _parsed[M: BaseModel](part: str, model: type[M]) -> M:
     context = request.context  # ty: ignore[missing-attribute] -- SpecTree sets it on the request it validated
     value = getattr(context, part)
+    if part == "json" and value is None and request.mimetype in spec.backend.FORM_MIMETYPE:
+        raise BodyNotJsonError(NOT_JSON)
     if not isinstance(value, model):
         msg = f"the request's {part} wasn't validated as {model.__name__}: is the view decorated with spec.validate?"
         raise TypeError(msg)
@@ -94,6 +114,12 @@ spec = SpecTree(
     version="0.0.0",
     path=ROUTE_DOCS_PATH,
     validation_error_status=400,
+    # What the docs show as a request's 400: the API's own error, which _before makes it.
+    validation_error_model=ErrorBody,
+    # Otherwise SpecTree resolves each view's annotations on every call, to pass it the parsed request by them: the
+    # views here annotate their return with flask.typing's ResponseReturnValue, which only resolves under type checking
+    # (a NameError), and read the request with parsed_json instead.
+    annotations=False,
     before=_before,
     after=_after,
 )
@@ -108,6 +134,10 @@ def init_app(app: Flask) -> None:
     spec.register(app)
     # SpecTree keeps the document it built for the first app; build each app's own (the tests make many).
     spec.__dict__.pop("_spec", None)
+
+    @app.errorhandler(BodyNotJsonError)
+    def refuse_a_form(error: BodyNotJsonError) -> tuple[dict[str, str], int]:
+        return {"error": str(error)}, 400
 
     @app.before_request
     def require_user_for_route_docs() -> tuple[str, int] | None:

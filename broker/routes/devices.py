@@ -30,43 +30,53 @@ services/spotify_sign_in.py): the touchscreen shows a code to scan and is handed
 
 A new touchscreen's setup runs on its own screen and its owner's phone in step (GET and PUT /setup,
 services/touchscreen_setup.py): both ask which step it is at, and the touchscreen reports what only it knows.
+
+Each route but the feed, which streams, declares its request and answers with the contract's models
+(broker/api_docs.py): a request its model refuses is a 400 before the view is called.
 """
 
 import dataclasses
-from typing import TYPE_CHECKING, Any, TypeGuard
+import functools
+from typing import TYPE_CHECKING, Any
 
 import requests
 from countdown_api.models import (
+    ConfigResponse,
+    DeviceAccount,
+    DeviceArrivals,
+    DeviceNotices,
+    DeviceRegistered,
+    DeviceRegistration,
+    DeviceWeather,
     EpaperConfig,
+    PodcastPlayback,
     PodcastProgressReport,
     SetupReport,
+    SetupStatus,
     SoloistApiKey,
     SoloistKeyCode,
+    SoloistKeyCodeRequest,
     SoloistKeys,
+    SpotifyAccessToken,
     SpotifySignIn,
     SpotifySignInRequest,
     SpotifySignInResult,
+    StoredPodcasts,
     TouchscreenConfig,
 )
 from cryptography.fernet import InvalidToken
 from flask import Blueprint, Response, current_app, jsonify, request
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 from redis import RedisError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from broker.api_docs import ErrorBody, parsed_json, parsed_query, spec
+from broker.api_docs import Response as Answers
 from broker.auth import hash_secret, require_device_auth, require_device_or_owner, with_retry_after
 from broker.clients import nrk, spotify
 from broker.db import db
-from broker.models import (
-    DEVICE_TYPES,
-    FRAME_FORMATS,
-    Device,
-    DeviceConfig,
-    DeviceType,
-    FrameFormat,
-    SpotifyToken,
-)
+from broker.models import DEVICE_TYPES, FRAME_FORMATS, Device, DeviceConfig, SpotifyToken
 from broker.routes.pages import _contract_errors, _publish_saved, _write_subscriptions_to_redis
 from broker.services import (
     accounts,
@@ -92,8 +102,6 @@ if TYPE_CHECKING:
 
 bp = Blueprint("devices", __name__, url_prefix="/api/devices")
 
-MIN_SECRET_LENGTH = 16
-
 # ConfigResponse's members, by their tag, `type`.
 CONFIGS = {"epaper": EpaperConfig, "touchscreen": TouchscreenConfig}
 # What a touchscreen's own settings panel changes, and so what a PUT may: its look, when it sleeps, its clock, its
@@ -101,7 +109,76 @@ CONFIGS = {"epaper": EpaperConfig, "touchscreen": TouchscreenConfig}
 SAVED_HERE = frozenset({"clock_format", "language", "style", "display", "lyrics", "holidays", "podcasts", "lights"})
 
 
+class Config(RootModel[ConfigResponse]):
+    """The contract's ConfigResponse: an e-paper screen's config or a touchscreen's, by its `type`."""
+
+
+class Registration(DeviceRegistration):
+    """The contract's DeviceRegistration, strictly: a size is a number, not "800" or true.
+
+    The name is any string, cleaned as an owner's is (assignments.clean_name), so a blank one is none.
+    """
+
+    model_config = ConfigDict(strict=True)
+
+    name: str | None = None
+
+
+class SoloistCodeRequest(SoloistKeyCodeRequest):
+    """The contract's SoloistKeyCodeRequest, but anything else sent with the person is ignored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class StrictSetupReport(SetupReport):
+    """The contract's SetupReport, strictly: "yes" is not true, as the contract's booleans go."""
+
+    model_config = ConfigDict(strict=True)
+
+
+class StrictProgressReport(PodcastProgressReport):
+    """The contract's PodcastProgressReport, strictly: the position is a number, not "12"."""
+
+    model_config = ConfigDict(strict=True)
+
+
+class SoloistKeyQuery(BaseModel):
+    """Whose Soloist API key getSoloistKey answers: the person, as the touchscreen named them for their code."""
+
+    person: str = Field(min_length=1)
+
+
+def _throttled(view: Callable[..., ResponseReturnValue]) -> Callable[..., ResponseReturnValue]:
+    """Throttle registrations per IP, every call counting, before the request is looked at."""
+
+    @functools.wraps(view)
+    def throttled(*args: object, **kwargs: object) -> ResponseReturnValue:
+        throttle = current_app.extensions["register_throttle"]
+        ip = request.remote_addr or "unknown"
+        retry_after = throttle.retry_after(ip)
+        if retry_after is not None:
+            return with_retry_after(jsonify(error="too many registrations"), retry_after), 429
+        # The call that reaches the limit still goes through; it's the next one that's refused.
+        lockout = throttle.record(ip)
+        if lockout is not None:
+            current_app.logger.warning("Too many registrations from %s; locked out for %ss", ip, lockout)
+        return view(*args, **kwargs)
+
+    return throttled
+
+
 @bp.post("/register")
+@_throttled
+@spec.validate(
+    json=Registration,
+    resp=Answers(
+        HTTP_200=DeviceRegistered,
+        HTTP_201=DeviceRegistered,
+        HTTP_400=ErrorBody,
+        HTTP_429=ErrorBody,
+        HTTP_503=ErrorBody,
+    ),
+)
 def register() -> ResponseReturnValue:
     """Give a device its identity.
 
@@ -114,27 +191,14 @@ def register() -> ResponseReturnValue:
     once (201 {device_id}); only the secret's hash is stored, and identifies the device. A repeat, e.g. on every
     boot, is a 200, and changes nothing. A new device's weather location is guessed from its IP.
 
-    Throttled per IP, every call counting, as anyone can call it.
+    Throttled per IP, every call counting (one that's refused too), as anyone can call it.
     """
-    throttle = current_app.extensions["register_throttle"]
-    ip = request.remote_addr or "unknown"
-    retry_after = throttle.retry_after(ip)
-    if retry_after is not None:
-        return with_retry_after(jsonify(error="too many registrations"), retry_after), 429
-    # The call that reaches the limit still goes through; it's the next one that's refused.
-    lockout = throttle.record(ip)
-    if lockout is not None:
-        current_app.logger.warning("Too many registrations from %s; locked out for %ss", ip, lockout)
-
-    body = request.get_json(silent=True) or {}
-    secret = body.get("secret", "")
-    if not isinstance(secret, str) or len(secret) < MIN_SECRET_LENGTH:
-        return jsonify(error="secret must be a random string of at least 16 characters"), 400
-    screen = _screen(body)
+    sent = parsed_json(Registration)
+    screen = _screen(sent)
     if isinstance(screen, str):
         return jsonify(error=screen), 400
 
-    secret_hash = hash_secret(secret)
+    secret_hash = hash_secret(sent.secret)
     try:
         found = registration.register_screen(secret_hash, screen, ip=request.remote_addr)
     except IntegrityError:
@@ -147,67 +211,41 @@ def register() -> ResponseReturnValue:
     return jsonify(device_id=found.device_id), 201 if found.created else 200
 
 
-def _screen(body: dict) -> registration.Screen | str:
+def _screen(sent: Registration) -> registration.Screen | str:
     """Return what the device says of itself (its type, size, frame format and name), or what's wrong with it."""
-    screen = _screen_of_type(body)
-    if isinstance(screen, str):
+    screen = _screen_of_type(sent)
+    if isinstance(screen, str) or sent.name is None:
         return screen
-    name = body.get("name")
-    if name is None:
-        return screen
-    if not isinstance(name, str):
-        return "name must be a string"
     try:
-        cleaned = assignments.clean_name(name)
+        cleaned = assignments.clean_name(sent.name)
     except assignments.NameTooLongError:
         return f"name must be at most {assignments.NAME_MAX} characters"
     return dataclasses.replace(screen, name=cleaned)
 
 
-def _screen_of_type(body: dict) -> registration.Screen | str:
-    """Return what the device says of its type, size and frame format, or what's wrong with it."""
-    device_type = body.get("type", "epaper")
-    width, height, frame_format = body.get("width"), body.get("height"), body.get("format")
-    if not _is_device_type(device_type):
+def _screen_of_type(sent: Registration) -> registration.Screen | str:
+    """Return what the device says of its type, size and frame format, or what's wrong with it.
+
+    A touchscreen draws itself, so says no format, and may say whether it can set its brightness; an e-paper screen
+    says its format, and nothing of its brightness. One that doesn't say its type is an e-paper screen, but a type
+    sent as null is no type.
+    """
+    if sent.type is None and "type" in sent.model_fields_set:
         return f"type must be one of {', '.join(DEVICE_TYPES)}"
-    if not (_is_size(width) and _is_size(height)):
-        return "width and height must be positive integers"
-    if device_type == "touchscreen":
-        return _touchscreen(body, width, height)
-    if "brightness_control" in body:
+    if sent.type == "touchscreen":
+        if "format" in sent.model_fields_set:
+            return "a touchscreen draws itself, so takes no format"
+        return registration.Screen("touchscreen", sent.width, sent.height, brightness_control=sent.brightness_control)
+    if "brightness_control" in sent.model_fields_set:
         return "only a touchscreen says whether it can set its brightness"
-    if not _is_frame_format(frame_format):
+    if sent.format is None:
         return f"format must be one of {', '.join(FRAME_FORMATS)}"
-    return registration.Screen(device_type, width, height, frame_format)
-
-
-def _touchscreen(body: dict, width: int, height: int) -> registration.Screen | str:
-    """Return a touchscreen as it says it is (no format, and whether it can set its brightness), or what's wrong."""
-    if "format" in body:
-        return "a touchscreen draws itself, so takes no format"
-    brightness_control = body.get("brightness_control", False)
-    if type(brightness_control) is not bool:
-        return "brightness_control must be true or false"
-    return registration.Screen("touchscreen", width, height, brightness_control=brightness_control)
-
-
-def _is_size(value: object) -> TypeGuard[int]:
-    """Whether a reported width or height is a positive int (and not a bool, which is one to Python)."""
-    return type(value) is int and value > 0
-
-
-def _is_device_type(value: object) -> TypeGuard[DeviceType]:
-    """Whether a device said it is a kind the broker knows."""
-    return value in DEVICE_TYPES
-
-
-def _is_frame_format(value: object) -> TypeGuard[FrameFormat]:
-    """Whether a reported frame format is one the renderer can draw."""
-    return value in FRAME_FORMATS
+    return registration.Screen("epaper", sent.width, sent.height, sent.format)
 
 
 @bp.get("/config")
 @require_device_or_owner
+@spec.validate(resp=Answers(HTTP_200=Config, HTTP_304=None))
 def get_config(device_id: str, *, by_device: bool) -> ResponseReturnValue:  # noqa: ARG001 -- the same for both
     """Answer the device's config (ConfigResponse), paired or not, with no pairing code, and its version as the ETag.
 
@@ -267,12 +305,16 @@ def _save_own(config: DeviceConfig, sent: EpaperConfig | TouchscreenConfig, chan
 
 @bp.put("/config")
 @require_device_auth
+@spec.validate(
+    json=Config,
+    resp=Answers(HTTP_200=Config, HTTP_400=ErrorBody, HTTP_403=ErrorBody, HTTP_409=ErrorBody),
+)
 def put_config(device_id: str) -> ResponseReturnValue:
     """Save a touchscreen's own settings from the whole config it sends, and answer the config as saved.
 
-    400 for a config the contract doesn't allow or that changes anything but SAVED_HERE (read-only fields included),
-    409 for a device no one has paired yet, or an e-paper screen, which has no settings panel of its own, and for an
-    If-Match that isn't the config's version any more; 403 when its owner doesn't approve the save
+    400 for a config the contract doesn't allow (whoever sends it) or that changes anything but SAVED_HERE (read-only
+    fields included), 409 for a device no one has paired yet, or an e-paper screen, which has no settings panel of its
+    own, and for an If-Match that isn't the config's version any more; 403 when its owner doesn't approve the save
     (accounts.approves_device_save).
     """
     device = db.session.get_one(Device, device_id)
@@ -285,14 +327,7 @@ def put_config(device_id: str) -> ResponseReturnValue:
     if_match = request.headers.get("If-Match")
     if if_match is not None and config_sections.version_of(current) not in _etags(if_match):
         return _stale()
-    body = request.get_json(silent=True)
-    model = CONFIGS.get(body.get("type")) if isinstance(body, dict) else None
-    try:
-        if model is None:
-            raise ValueError  # noqa: TRY301 -- the same answer as a config its model refuses
-        sent = model.model_validate(body)
-    except ValueError:  # pydantic's ValidationError is one
-        return jsonify(error="not a config the contract allows"), 400
+    sent = parsed_json(Config).root
     _keep_left_out(sent, current)
     changed = sorted(
         name
@@ -314,6 +349,19 @@ def put_config(device_id: str) -> ResponseReturnValue:
 
 @bp.put("/config/<section>")
 @require_device_or_owner
+# The body's model is the section's, so the view checks it: after the section is known (a 404 if not) and the
+# If-Match is (428, 409), and a JSON null clears a section that may be none.
+@spec.validate(
+    resp=Answers(
+        HTTP_200=Config,
+        HTTP_400=ErrorBody,
+        HTTP_403=ErrorBody,
+        HTTP_404=ErrorBody,
+        HTTP_409=ErrorBody,
+        HTTP_428=ErrorBody,
+        HTTP_503=ErrorBody,
+    )
+)
 def put_config_section(device_id: str, section: str, *, by_device: bool) -> ResponseReturnValue:  # noqa: PLR0911 -- an answer per failure
     """Replace one section of the device's config whole (config_sections), and answer the config as saved.
 
@@ -410,6 +458,11 @@ def _saved(config: DeviceConfig) -> ResponseReturnValue:
 
 @bp.get("/spotify/token")
 @require_device_auth
+@spec.validate(
+    resp=Answers(
+        HTTP_200=SpotifyAccessToken, HTTP_403=ErrorBody, HTTP_404=ErrorBody, HTTP_409=ErrorBody, HTTP_502=ErrorBody
+    )
+)
 def spotify_token(device_id: str) -> ResponseReturnValue:
     """Answer a paired touchscreen an access token for its owner's Spotify (SpotifyAccessToken).
 
@@ -445,6 +498,7 @@ def _soloist_touchscreen(device_id: str) -> ResponseReturnValue | None:
 
 @bp.post("/soloist/codes")
 @require_device_auth
+@spec.validate(json=SoloistCodeRequest, resp=Answers(HTTP_201=SoloistKeyCode, HTTP_400=ErrorBody, HTTP_409=ErrorBody))
 def create_soloist_key_code(device_id: str) -> ResponseReturnValue:
     """Answer a paired touchscreen a code one of its people saves their Soloist API key with (SoloistKeyCode).
 
@@ -454,16 +508,13 @@ def create_soloist_key_code(device_id: str) -> ResponseReturnValue:
     """
     if (refusal := _soloist_touchscreen(device_id)) is not None:
         return refusal
-    body = request.get_json(silent=True)
-    person = body.get("person") if isinstance(body, dict) else None
-    if not soloist.is_person(person):
-        return jsonify(error="person is needed: the touchscreen's own name for them"), 400
-    code, expires_in = soloist.issue_code(device_id, person)
+    code, expires_in = soloist.issue_code(device_id, parsed_json(SoloistCodeRequest).person)
     return SoloistKeyCode(code=code, expires_in=expires_in).model_dump(mode="json"), 201
 
 
 @bp.get("/soloist/keys")
 @require_device_auth
+@spec.validate(resp=Answers(HTTP_200=SoloistKeys, HTTP_409=ErrorBody))
 def list_soloist_keys(device_id: str) -> ResponseReturnValue:
     """Answer a paired touchscreen which of its people have a Soloist API key saved (SoloistKeys), and never a key.
 
@@ -476,6 +527,7 @@ def list_soloist_keys(device_id: str) -> ResponseReturnValue:
 
 @bp.delete("/soloist/keys/<person>")
 @require_device_auth
+@spec.validate(resp=Answers(HTTP_204=None, HTTP_409=ErrorBody))
 def delete_soloist_key(device_id: str, person: str) -> ResponseReturnValue:
     """Forget the Soloist API key saved for one of a paired touchscreen's people, and their unused code.
 
@@ -490,6 +542,10 @@ def delete_soloist_key(device_id: str, person: str) -> ResponseReturnValue:
 
 @bp.get("/soloist/key")
 @require_device_auth
+@spec.validate(
+    query=SoloistKeyQuery,
+    resp=Answers(HTTP_200=SoloistApiKey, HTTP_400=ErrorBody, HTTP_404=ErrorBody, HTTP_409=ErrorBody),
+)
 def soloist_key(device_id: str) -> ResponseReturnValue:
     """Answer a paired touchscreen the Soloist API key saved for one of its people (SoloistApiKey), to start Soloist.
 
@@ -501,10 +557,7 @@ def soloist_key(device_id: str) -> ResponseReturnValue:
     """
     if (refusal := _soloist_touchscreen(device_id)) is not None:
         return refusal
-    person = request.args.get("person", "")
-    if not person:
-        return jsonify(error="person is needed"), 400
-    saved = soloist.key_of(device_id, person)
+    saved = soloist.key_of(device_id, parsed_query(SoloistKeyQuery).person)
     if saved is None:
         return jsonify(error="no Soloist API key saved for them"), 404
     try:
@@ -518,6 +571,7 @@ def soloist_key(device_id: str) -> ResponseReturnValue:
 
 @bp.post("/spotify/sign-ins")
 @require_device_auth
+@spec.validate(json=SpotifySignInRequest, resp=Answers(HTTP_201=SpotifySignIn, HTTP_400=ErrorBody, HTTP_409=ErrorBody))
 def create_spotify_sign_in(device_id: str) -> ResponseReturnValue:
     """Answer a touchscreen a Spotify sign-in to show as a code to scan (SpotifySignIn).
 
@@ -528,10 +582,7 @@ def create_spotify_sign_in(device_id: str) -> ResponseReturnValue:
     device = db.session.get_one(Device, device_id)
     if device.type != "touchscreen":
         return jsonify(error="only a touchscreen signs in to Spotify"), 409
-    try:
-        asked = SpotifySignInRequest.model_validate(request.get_json(silent=True))
-    except ValidationError:
-        return jsonify(error="client_id, code_challenge and scope are needed"), 400
+    asked = parsed_json(SpotifySignInRequest)
     redirect_uri = spotify_sign_in.callback_uri()
     started = spotify_sign_in.start(device, asked.client_id, asked.code_challenge, asked.scope, redirect_uri)
     answer = SpotifySignIn(
@@ -542,6 +593,7 @@ def create_spotify_sign_in(device_id: str) -> ResponseReturnValue:
 
 @bp.get("/spotify/sign-ins/<id>")
 @require_device_auth
+@spec.validate(resp=Answers(HTTP_200=SpotifySignInResult, HTTP_404=ErrorBody))
 def get_spotify_sign_in(device_id: str, id: str) -> ResponseReturnValue:  # noqa: A002 -- the contract's {id}
     """Answer a touchscreen where its Spotify sign-in stands (SpotifySignInResult), and Spotify's code once, when done.
 
@@ -561,6 +613,7 @@ def get_spotify_sign_in(device_id: str, id: str) -> ResponseReturnValue:  # noqa
 
 @bp.get("/setup")
 @require_device_or_owner
+@spec.validate(resp=Answers(HTTP_200=SetupStatus, HTTP_404=ErrorBody, HTTP_409=ErrorBody))
 def get_setup(device_id: str, *, by_device: bool) -> ResponseReturnValue:  # noqa: ARG001 -- the same for both
     """Answer where a touchscreen's setup stands (SetupStatus), to it and to its owner's phone alike.
 
@@ -579,6 +632,10 @@ def get_setup(device_id: str, *, by_device: bool) -> ResponseReturnValue:  # noq
 
 @bp.put("/setup")
 @require_device_auth
+@spec.validate(
+    json=StrictSetupReport,
+    resp=Answers(HTTP_200=SetupStatus, HTTP_400=ErrorBody, HTTP_404=ErrorBody, HTTP_409=ErrorBody),
+)
 def report_setup(device_id: str) -> ResponseReturnValue:
     """Keep what a touchscreen reports of its own setup (SetupReport), and answer where the setup then stands.
 
@@ -588,12 +645,11 @@ def report_setup(device_id: str) -> ResponseReturnValue:
     device = db.session.get_one(Device, device_id)
     if device.type != "touchscreen":
         return jsonify(error="only a touchscreen has a setup"), 409
-    try:
-        # Strictly: "yes" is not true, as the contract's booleans go.
-        reported = SetupReport.model_validate(request.get_json(silent=True), strict=True)
-    except ValidationError:
+    # Every field of a report may be left out, so a body that isn't a JSON object (which SpecTree reads as {}) is
+    # refused here.
+    if not isinstance(request.get_json(silent=True), dict):
         return jsonify(error="send what the touchscreen knows of its setup, as a SetupReport"), 400
-    touchscreen_setup.report(device, reported)
+    touchscreen_setup.report(device, parsed_json(StrictSetupReport))
     status = touchscreen_setup.status(device, spotify_sign_in.callback_uri())
     if status is None:  # pragma: no cover -- it has just reported
         return jsonify(error="the touchscreen has reported nothing of its setup"), 404
@@ -602,6 +658,7 @@ def report_setup(device_id: str) -> ResponseReturnValue:
 
 @bp.get("/account")
 @require_device_auth
+@spec.validate(resp=Answers(HTTP_200=DeviceAccount, HTTP_409=ErrorBody))
 def account(device_id: str) -> ResponseReturnValue:
     """Answer a paired device which services its owner's account has linked (DeviceAccount, getAccount).
 
@@ -616,6 +673,7 @@ def account(device_id: str) -> ResponseReturnValue:
 
 @bp.get("/weather")
 @require_device_auth
+@spec.validate(resp=Answers(HTTP_200=DeviceWeather, HTTP_409=ErrorBody, HTTP_503=ErrorBody))
 def weather(device_id: str) -> ResponseReturnValue:
     """Answer the device's weather (DeviceWeather): its place's forecast, as the store has it."""
     return _panel(panels.weather, device_id)
@@ -623,6 +681,7 @@ def weather(device_id: str) -> ResponseReturnValue:
 
 @bp.get("/arrivals")
 @require_device_auth
+@spec.validate(resp=Answers(HTTP_200=DeviceArrivals, HTTP_409=ErrorBody, HTTP_503=ErrorBody))
 def arrivals(device_id: str) -> ResponseReturnValue:
     """Answer the device's live arrivals (DeviceArrivals): each of its stops' departures, as the store has them."""
     return _panel(panels.arrivals, device_id)
@@ -630,6 +689,7 @@ def arrivals(device_id: str) -> ResponseReturnValue:
 
 @bp.get("/notices")
 @require_device_auth
+@spec.validate(resp=Answers(HTTP_200=DeviceNotices, HTTP_409=ErrorBody, HTTP_503=ErrorBody))
 def notices(device_id: str) -> ResponseReturnValue:
     """Answer the device's notices (DeviceNotices): their sources for its stops and postcode, as the store has them."""
     return _panel(panels.notices, device_id)
@@ -637,6 +697,7 @@ def notices(device_id: str) -> ResponseReturnValue:
 
 @bp.get("/podcasts")
 @require_device_auth
+@spec.validate(resp=Answers(HTTP_200=StoredPodcasts, HTTP_409=ErrorBody, HTTP_503=ErrorBody))
 def get_podcasts(device_id: str) -> ResponseReturnValue:
     """Answer the device's podcasts (StoredPodcasts), as the NRK provider stored them; none while there are none."""
     return _panel(podcasts.stored, device_id)
@@ -662,6 +723,7 @@ def _nrk_failed(error: Exception) -> ResponseReturnValue:
 
 @bp.get("/podcasts/<podcast_id>/episodes/<episode_id>")
 @require_device_auth
+@spec.validate(resp=Answers(HTTP_200=PodcastPlayback, HTTP_404=ErrorBody, HTTP_409=ErrorBody, HTTP_502=ErrorBody))
 def get_podcast_playback(device_id: str, podcast_id: str, episode_id: str) -> ResponseReturnValue:  # noqa: PLR0911 -- an answer per failure
     """Answer what to play for an episode, where the owner left it and how often to report (PodcastPlayback).
 
@@ -692,16 +754,16 @@ def get_podcast_playback(device_id: str, podcast_id: str, episode_id: str) -> Re
 
 @bp.put("/podcasts/<podcast_id>/episodes/<episode_id>/progress")
 @require_device_auth
+@spec.validate(
+    json=StrictProgressReport, resp=Answers(HTTP_204=None, HTTP_400=ErrorBody, HTTP_409=ErrorBody, HTTP_502=ErrorBody)
+)
 def put_podcast_progress(device_id: str, podcast_id: str, episode_id: str) -> ResponseReturnValue:
     """Pass where the owner is in an episode (PodcastProgressReport) on to their NRK account: 204 once NRK has it.
 
     400 for a body that isn't a report (or ids that aren't NRK's), 409 for a device unpaired or whose owner hasn't
     NRK linked, 502 when NRK fails.
     """
-    try:
-        report = PodcastProgressReport.model_validate(request.get_json(silent=True), strict=True)
-    except ValidationError:
-        return jsonify(error="send the position as a PodcastProgressReport"), 400
+    report = parsed_json(StrictProgressReport)
     if not podcasts.PODCAST_ID.match(podcast_id) or not podcasts.EPISODE_ID.match(episode_id):
         return jsonify(error="not an NRK show and episode"), 400
     owner = _nrk_owner(device_id)

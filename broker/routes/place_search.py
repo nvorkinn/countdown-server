@@ -3,11 +3,13 @@
 And a picker's current location: the town or city at a position (a touchscreen's browser's), or where the IP is.
 """
 
-import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
+from countdown_api.models import PlaceSearchResult
 from flask import Blueprint, jsonify, request
+from pydantic import BaseModel, Field, RootModel, model_validator
 
+from broker.api_docs import Response, parsed_query, spec
 from broker.auth import require_paired_device_or_user
 from broker.clients import weather
 from broker.services import geoip, weather_place
@@ -27,14 +29,40 @@ MAX_LATITUDE = 90
 MAX_LONGITUDE = 180
 
 
+class SearchQuery(BaseModel):
+    """What searchPlaces takes: the name to search for; under MIN_QUERY_LENGTH characters it finds none."""
+
+    q: str = ""
+
+
+class PlaceResults(RootModel[list[PlaceSearchResult]]):
+    """The places found, the best first; none (502) when Open-Meteo couldn't be asked."""
+
+
+class HereQuery(BaseModel):
+    """What locatePlace takes: where the caller is, in degrees, or neither for where their IP is."""
+
+    latitude: Annotated[float, Field(ge=-MAX_LATITUDE, le=MAX_LATITUDE)] | None = None
+    longitude: Annotated[float, Field(ge=-MAX_LONGITUDE, le=MAX_LONGITUDE)] | None = None
+
+    @model_validator(mode="after")
+    def both_or_neither(self) -> Self:
+        """Refuse half a position."""
+        if (self.latitude is None) != (self.longitude is None):
+            msg = "send latitude and longitude in degrees, or neither"
+            raise ValueError(msg)
+        return self
+
+
 @bp.get("/api/places/search")
 @require_paired_device_or_user
+@spec.validate(query=SearchQuery, resp=Response(HTTP_200=PlaceResults, HTTP_502=PlaceResults))
 def search_places() -> ResponseReturnValue:
     """Return the towns and cities matching ?q=, best first (the contract's PlaceSearchResult each).
 
     Each one's `value` is the weather section a save with it picked has; 502 with none when Open-Meteo can't be asked.
     """
-    query = request.args.get("q", "").strip()
+    query = parsed_query(SearchQuery).q.strip()
     if len(query) < MIN_QUERY_LENGTH:
         return jsonify([])
     try:
@@ -46,17 +74,19 @@ def search_places() -> ResponseReturnValue:
 
 @bp.get("/api/places/here")
 @require_paired_device_or_user
+@spec.validate(query=HereQuery, resp=Response(HTTP_200=PlaceResults, HTTP_502=PlaceResults))
 def locate_place() -> ResponseReturnValue:
     """Return the town or city at ?latitude=&longitude=, or with neither where the caller's IP is: [] or one place.
 
     It's searchPlaces' answer for the town's name nearest the position (a PlaceSearchResult); 400 for only one of the
     two or one out of range, 502 with none when Open-Meteo can't be asked.
     """
-    try:
-        position = _position(request.args.get("latitude"), request.args.get("longitude"))
-    except ValueError:
-        return jsonify(error="send latitude and longitude in degrees, or neither"), 400
-    located = geoip.place_near(*position) if position else geoip.locate_ip(request.remote_addr)
+    here = parsed_query(HereQuery)
+    located = (
+        geoip.place_near(here.latitude, here.longitude)
+        if here.latitude is not None and here.longitude is not None
+        else geoip.locate_ip(request.remote_addr)
+    )
     if located is None:
         return jsonify([])
     try:
@@ -65,17 +95,6 @@ def locate_place() -> ResponseReturnValue:
         return jsonify([]), 502
     place = _same_place(places, located)
     return jsonify([weather_place.search_result(place)] if place else [])
-
-
-def _position(latitude: str | None, longitude: str | None) -> tuple[float, float] | None:
-    """Return the position sent, or None for none. Raises ValueError for half of one, or one that isn't a position."""
-    if latitude is None and longitude is None:
-        return None
-    lat, lon = float(latitude or ""), float(longitude or "")
-    if not (math.isfinite(lat) and math.isfinite(lon) and abs(lat) <= MAX_LATITUDE and abs(lon) <= MAX_LONGITUDE):
-        msg = "not a position"
-        raise ValueError(msg)
-    return lat, lon
 
 
 def _same_place(places: list[dict[str, Any]], located: geoip.Located) -> dict[str, Any] | None:

@@ -3,7 +3,9 @@
 from typing import TYPE_CHECKING
 
 from flask import Blueprint, current_app, jsonify, redirect, request, url_for
+from pydantic import BaseModel
 
+from broker.api_docs import ErrorBody, Response, spec
 from broker.auth import require_paired_user, signed_in_user
 from broker.clients import apple_music
 from broker.db import db
@@ -16,8 +18,16 @@ if TYPE_CHECKING:
 bp = Blueprint("apple_music_link", __name__)
 
 
+class DeveloperToken(BaseModel):
+    """What MusicKit JS is configured with: the developer token, and the app's name."""
+
+    developer_token: str
+    app_name: str
+
+
 @bp.get("/account/apple-music/developer-token")
 @require_paired_user
+@spec.validate(resp=Response(HTTP_200=DeveloperToken, HTTP_404=ErrorBody))
 def developer_token() -> ResponseReturnValue:
     """Return the developer token and app name that MusicKit JS is configured with."""
     if not apple_music.configured():

@@ -181,3 +181,41 @@ def test_current_location_is_a_502_with_no_places_when_open_meteo_is_down(paired
         response = client.get("/api/places/here?latitude=51.5&longitude=-0.1")
 
     assert (response.status_code, response.get_json()) == (502, [])
+
+
+def test_current_location_says_half_a_position_isnt_one(paired_client, geodata):
+    client, _, _ = paired_client
+
+    response = client.get("/api/places/here?latitude=51.5")
+
+    assert response.status_code == 400
+    assert "send latitude and longitude in degrees, or neither" in response.get_json()["error"]
+
+
+def test_current_location_says_which_coordinate_is_out_of_range(paired_client, geodata):
+    client, _, _ = paired_client
+
+    response = client.get("/api/places/here?latitude=51.5&longitude=181")
+
+    assert response.status_code == 400
+    assert response.get_json()["error"].startswith("longitude: ")
+
+
+def test_place_search_without_a_query_finds_none(paired_client):
+    client, _, _ = paired_client
+
+    with patch("broker.clients.weather.requests.get") as get:
+        response = client.get("/api/places/search")
+
+    assert (response.status_code, response.get_json()) == (200, [])
+    get.assert_not_called()
+
+
+def test_the_route_docs_have_the_place_searches_queries(client):
+    paths = client.get("/apidoc/openapi.json").get_json()["paths"]
+
+    assert {parameter["name"] for parameter in paths["/api/places/search"]["get"]["parameters"]} == {"q"}
+    assert {parameter["name"] for parameter in paths["/api/places/here"]["get"]["parameters"]} == {
+        "latitude",
+        "longitude",
+    }

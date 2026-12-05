@@ -854,3 +854,31 @@ def test_redis_down_is_logged_and_the_screen_keeps_its_usual_pace(client, regist
         assert _retry_after(client) == "23"
 
     logger.warning.assert_called_once_with("Couldn't read the screen's pace hints from Redis (%s)", "ConnectionError")
+
+
+# --- POST /api/frame: its answers, as the docs have them ----------------------------------------------
+
+
+def test_the_polls_answers_are_in_the_docs_and_its_body_is_the_views_to_read(client):
+    operation = client.get("/apidoc/openapi.json").get_json()["paths"]["/api/frame"]["post"]
+
+    for status in ("404", "409"):
+        assert operation["responses"][status]["content"]["application/json"]["schema"]["$ref"].startswith(
+            "#/components/schemas/ErrorBody."
+        )
+    assert {"200", "304"} <= set(operation["responses"])
+    # SpecTree would call a body required and turn away one that isn't a FrameReport: a poll takes any, or none.
+    assert "requestBody" not in operation
+
+
+def test_a_frame_comes_as_it_did_before_the_answers_were_checked(client, register_device):
+    device_id, secret = register_device()
+    _put(client, device_id, _frame())
+
+    response = client.post("/api/frame", headers=_auth(secret))
+
+    assert response.status_code == 200
+    assert response.headers.getlist("Content-Type") == ["application/octet-stream"]
+    assert response.headers["ETag"] == f'"{_etag(_frame())}"'
+    assert response.headers["Retry-After"].isdigit()
+    assert response.data == _frame()
