@@ -19,6 +19,7 @@ from .routes import (
     clips,
     devices,
     frames,
+    kiosk_health,
     location,
     pages,
     place_search,
@@ -101,6 +102,7 @@ def create_app() -> Flask:
     app.register_blueprint(location.bp)
     app.register_blueprint(setup_location.bp)
     app.register_blueprint(frames.bp)
+    app.register_blueprint(kiosk_health.bp)
     app.register_blueprint(status.bp)
 
     api_docs.init_app(app)

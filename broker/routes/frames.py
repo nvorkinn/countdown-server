@@ -1,19 +1,14 @@
 """A screen's frames: the screen polls for the one the render pool drew, and reports its logs and metrics."""
 
-import json
-import logging
-import os
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, TypeGuard
+from typing import TYPE_CHECKING, TypeGuard
 
-import requests
 from flask import Blueprint, Response, jsonify, request
 
 from broker.auth import require_device_auth
 from broker.db import db
 from broker.models import Device
-from broker.services import frame_record, pace, pairing
+from broker.services import frame_record, pace, pairing, telemetry
 
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
@@ -24,24 +19,9 @@ bp = Blueprint("frames", __name__, url_prefix="/api")
 # restarted) lands within the minute.
 NO_FRAME_RETRY_S = 10
 
-# Where a screen's reports go: VictoriaLogs' JSON lines endpoint and VictoriaMetrics' InfluxDB line protocol endpoint,
-# both on the host's loopback by default (for running the broker on the host); the compose file points the broker at
-# the two services by name with VICTORIA_LOGS_URL and VICTORIA_METRICS_URL.
-FORWARD_TIMEOUT = 2
-LOGS_URL_DEFAULT = "http://127.0.0.1:9428/insert/jsonline?_stream_fields=service,host&_msg_field=_msg&_time_field=_time"
-METRICS_URL_DEFAULT = "http://127.0.0.1:8428/write"
 # What the screen writes where its device_id goes in its line protocol; it can't know it itself.
 DEVICE_ID_PLACEHOLDER = "{device_id}"
 DEVICE_LOG_SERVICE = "countdown-esp32"
-# Names a screen's log entry may carry its text under, in order of preference.
-MESSAGE_KEYS = ("_msg", "log", "message", "msg")
-# Set by the broker from what it knows, so a screen can't claim them.
-RESERVED_KEYS = {"service", "host", "device_id", "level", *MESSAGE_KEYS}
-LEVELS = {"warning": "warn", "critical": "fatal", "err": "error", "trace": "debug"}
-KNOWN_LEVELS = {"debug", "info", "warn", "error", "fatal"}
-
-logger = logging.getLogger(__name__)
-_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="forward")
 
 
 @bp.post("/frame")
@@ -65,23 +45,14 @@ def post_frame(device_id: str) -> ResponseReturnValue:
         metrics, logs = body.get("metrics"), body.get("logs")
         if isinstance(metrics, str) and metrics.strip():
             # replace, not str.format: braces elsewhere in the text must not be able to raise.
-            lines = metrics.replace(DEVICE_ID_PLACEHOLDER, device_id)
-            _forward(
-                os.environ.get("VICTORIA_METRICS_URL", METRICS_URL_DEFAULT),
-                data=lines.encode(),
-                headers={"Content-Type": "text/plain"},
-            )
+            telemetry.forward_metrics(metrics.replace(DEVICE_ID_PLACEHOLDER, device_id))
         if isinstance(logs, list) and logs:
-            _forward(
-                os.environ.get("VICTORIA_LOGS_URL", LOGS_URL_DEFAULT),
-                data=_log_lines(logs, device_id, datetime.now(UTC)),
-                headers={"Content-Type": "application/json"},
-            )
+            telemetry.forward_logs(_log_records(logs, device_id, datetime.now(UTC)))
     return _frame_response(device_id)
 
 
-def _log_lines(logs: list, device_id: str, received_at: datetime) -> bytes:
-    """Turn a screen's log entries into one JSON object per line, the way VictoriaLogs ingests them.
+def _log_records(logs: list, device_id: str, received_at: datetime) -> list[dict]:
+    """Turn a screen's log entries into VictoriaLogs records (services/telemetry.py).
 
     The screen has no clock, only the milliseconds it has been up, so a line is dated by how long before this
     report it was written: the report arrived just after its newest line.
@@ -93,39 +64,13 @@ def _log_lines(logs: list, device_id: str, received_at: datetime) -> bytes:
     for entry in entries:
         uptime = entry.get("uptime_ms")
         age_ms = newest - uptime if _is_number(uptime) else 0
-        records.append(_log_record(entry, device_id, received_at - timedelta(milliseconds=age_ms)))
-    return "\n".join(json.dumps(record) for record in records).encode()
+        at = received_at - timedelta(milliseconds=age_ms)
+        records.append(telemetry.log_record(entry, service=DEVICE_LOG_SERVICE, device_id=device_id, at=at))
+    return records
 
 
 def _is_number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, int | float) and not isinstance(value, bool)
-
-
-def _log_record(entry: dict, device_id: str, at: datetime) -> dict:
-    message = next((entry[k] for k in MESSAGE_KEYS if entry.get(k) not in (None, "")), "")
-    level = str(entry.get("level", "info")).lower()
-    level = LEVELS.get(level, level)
-    return {
-        **{k: v for k, v in entry.items() if k not in RESERVED_KEYS and not k.startswith("_")},
-        "_time": at.isoformat(timespec="milliseconds"),
-        "_msg": str(message),
-        "level": level if level in KNOWN_LEVELS else "info",
-        "service": DEVICE_LOG_SERVICE,
-        "host": device_id,
-        "device_id": device_id,
-    }
-
-
-def _forward(url: str, **request_kwargs: object) -> None:
-    _executor.submit(_post, url, request_kwargs)
-
-
-def _post(url: str, request_kwargs: dict[str, Any]) -> None:
-    # Best-effort: a destination that's down or unhappy must never fail or slow a screen's poll.
-    try:
-        requests.post(url, timeout=FORWARD_TIMEOUT, **request_kwargs).raise_for_status()
-    except requests.RequestException:
-        logger.warning("could not forward to %s", url, exc_info=True)
 
 
 def _frame_response(device_id: str) -> ResponseReturnValue:
