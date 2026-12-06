@@ -128,7 +128,7 @@ jobs:
       # with the job's OIDC token as the target's role, which is bound to this repository and the job's environment
       # (cloud-stack's openbao/roles.json), so dev's role can't read production's paths.
       - name: Fetch the secrets from OpenBao
-        uses: nvorkinn/.github/actions/openbao-secrets@1fc83bae31777f0af004e1de4386ab3c632d57e7 # v1.6.0
+        uses: nvorkinn/.github/actions/openbao-secrets@00d000398bc3e864f996e75ba97b3a307c1fe59b # v1.9.0
         with:
           map: secrets-map.json
           target: ${{ env.TARGET }}
