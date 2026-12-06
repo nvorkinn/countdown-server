@@ -10,7 +10,7 @@
   //
   // This file adds only what is this repository's own: the pre-commit manager, Terraform's version in cloudflare.yml,
   // and keeping Python's minor and major versions out of Renovate's hands.
-  extends: ["github>nvorkinn/.github#v1.8.0"],
+  extends: ["github>nvorkinn/.github#v1.9.0"],
   // .pre-commit-config.yaml's hook revs, which Renovate skips by default. Ruff and ty are local hooks that run the
   // uv.lock versions, so the uv.lock updates bump those.
   "pre-commit": {
