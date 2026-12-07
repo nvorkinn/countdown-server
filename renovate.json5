@@ -11,7 +11,7 @@
   //
   // This file adds only what is this repository's own: cloning the submodule, the pre-commit manager, Terraform's
   // version in cloudflare.yml, and keeping Python's minor and major versions out of Renovate's hands.
-  extends: ["github>nvorkinn/.github#v1.9.0"],
+  extends: ["github>nvorkinn/.github#v1.10.0"],
   // vendor/countdown-api is a path dependency, so `uv lock` (which refreshes uv.lock with each update) fails without it
   // checked out.
   cloneSubmodules: true,
