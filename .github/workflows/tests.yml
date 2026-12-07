@@ -141,12 +141,15 @@ jobs:
         if: matrix.image == 'broker'
         run: python3 scripts/fetch_geodata.py versions | tee -a "$GITHUB_OUTPUT"
 
-      # The Python and uv versions .tool-versions pins, for the python and uv images' tags (UV_PYTHON and UV_VERSION,
-      # build args).
-      - name: Python and uv versions
-        run: |
-          echo "UV_PYTHON=$(awk '$1 == "python" { print $2 }' .tool-versions)" | tee -a "$GITHUB_ENV"
-          echo "UV_VERSION=$(awk '$1 == "uv" { print $2 }' .tool-versions)" | tee -a "$GITHUB_ENV"
+      # The Python and uv versions .tool-versions pins, for the python and uv images' tags (the UV_PYTHON and
+      # UV_VERSION build args): setup-uv sets UV_PYTHON from it and gives the uv version it installed. Nothing here
+      # runs uv, so there is nothing to cache.
+      - name: Read Python and uv versions
+        id: uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: ".tool-versions"
+          enable-cache: false
 
       # The Debian upgrades waiting in the image's python base, hashed (APT_UPGRADES): the layer that applies them is
       # rebuilt when this changes, rather than coming from the cache with an upgrade from before a security fix.
@@ -183,7 +186,7 @@ jobs:
             LAMETRO_VERSION=${{ steps.geodata.outputs.lametro }}
             APT_UPGRADES=${{ steps.apt.outputs.upgrades }}
             UV_PYTHON=${{ env.UV_PYTHON }}
-            UV_VERSION=${{ env.UV_VERSION }}
+            UV_VERSION=${{ steps.uv.outputs.uv-version }}
 
       # Fixable HIGH/CRITICAL vulnerabilities in the image's OS packages, the broker's Python packages and the Go
       # binaries inside the infra images, plus Dockerfile misconfigurations. Accepted findings live in
