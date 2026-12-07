@@ -3,16 +3,20 @@
   // The base comes from the shared preset in nvorkinn/.github (pinned to a release, which Renovate bumps in its own
   // PRs): config:recommended, semantic commits, a daily schedule in Europe/London, and one `chore(deps): update
   // dependencies` PR grouping every manager's updates, major ones included. Security fixes still come as their own PRs,
-  // at any time. config:recommended finds the package files itself: pyproject.toml and uv.lock, package.json and
-  // package-lock.json (Biome), every Dockerfile, docker-compose.yml, sqlite-web/requirements.txt (pinned with hashes,
-  // which Renovate updates too), infra/cloudflare's Terraform providers and tflint plugin, and the workflows' actions.
-  // It ignores vendor/: countdown-api's submodule is bumped by bump-countdown-api.yml.
+  // at any time. config:recommended finds the package files itself: uv.lock, package.json and package-lock.json
+  // (Biome), every Dockerfile, docker-compose.yml, sqlite-web/requirements.txt (pinned with hashes, which Renovate
+  // updates too), infra/cloudflare's Terraform providers and tflint plugin, and the workflows' actions. pyproject.toml
+  // gives its dependencies no versions, so there is nothing in it to bump: uv.lock moves as a whole when Renovate
+  // relocks it. It ignores vendor/: countdown-api's submodule is bumped by bump-countdown-api.yml.
   //
-  // This file adds only what is this repository's own: the pre-commit manager, Terraform's version in cloudflare.yml,
-  // and keeping Python's minor and major versions out of Renovate's hands.
+  // This file adds only what is this repository's own: cloning the submodule, the pre-commit manager, Terraform's
+  // version in cloudflare.yml, and keeping Python's minor and major versions out of Renovate's hands.
   extends: ["github>nvorkinn/.github#v1.9.0"],
+  // vendor/countdown-api is a path dependency, so `uv lock` (which refreshes uv.lock with each update) fails without it
+  // checked out.
+  cloneSubmodules: true,
   // .pre-commit-config.yaml's hook revs, which Renovate skips by default. Ruff and ty are local hooks that run the
-  // uv.lock versions, so the uv.lock updates bump those.
+  // uv.lock versions, so they move with uv.lock.
   "pre-commit": {
     enabled: true,
   },
