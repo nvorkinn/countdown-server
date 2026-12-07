@@ -39,11 +39,13 @@ jobs:
 
       - name: Install redis-server
         # For the render queue's script's tests against a real Redis (tests/services/test_render_jobs.py starts its
-        # own; they skip without it). A redis-server on the PATH that runs the image docker-compose.yml runs, on the
-        # host network, so the tests get production's Redis without apt (whose Ubuntu mirror can be unreachable).
-        env:
-          REDIS_IMAGE: docker.io/library/redis:8.10-alpine
+        # own; they skip without it). A redis-server on the PATH that runs the image docker-compose.yml runs (read
+        # from it, so Renovate's bumps reach CI), on the host network, so the tests get production's Redis without apt
+        # (whose Ubuntu mirror can be unreachable).
         run: |
+          REDIS_IMAGE="$(grep -oP 'image: \Kdocker.io/library/redis:\S+' docker-compose.yml)"
+          test -n "$REDIS_IMAGE"
+          echo "Redis image: $REDIS_IMAGE"
           docker pull --quiet "$REDIS_IMAGE"
           sudo tee /usr/local/bin/redis-server >/dev/null <<EOF
           #!/bin/sh
