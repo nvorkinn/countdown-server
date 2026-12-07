@@ -75,7 +75,8 @@ repos:
     rev: v1.7.12
     hooks:
       - id: actionlint
-  # These run only on commits that touch .tf files, and need terraform and tflint installed.
+  # These run only on commits that touch .tf files, and need terraform and tflint installed. CI skips them;
+  # cloudflare.yml runs fmt and validate, but tflint runs only here.
   - repo: https://github.com/antonbabenko/pre-commit-terraform
     rev: v1.109.6
     hooks:
