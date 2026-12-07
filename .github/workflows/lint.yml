@@ -2,7 +2,8 @@ name: Lint
 
 # The pre-commit hook's checks (.pre-commit-config.yaml) over every file: the file hygiene hooks, Ruff, shellcheck,
 # hadolint, zizmor, Biome and actionlint. Two are skipped: ty, which needs the project installed and is slow, runs in
-# its own job in tests.yml; the Terraform hooks, which need terraform and tflint, run in cloudflare.yml.
+# its own job in tests.yml; the Terraform hooks, as cloudflare.yml runs terraform fmt and validate, and tflint runs
+# only locally, in the commit hook.
 on:
   push:
     branches: [main]
