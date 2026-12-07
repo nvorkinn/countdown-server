@@ -33,9 +33,11 @@ jobs:
         with:
           submodules: true
 
-      # uv installs the Python .python-version names itself. setup-uv caches uv's downloads, keyed on (among others)
-      # uv.lock.
+      # uv and Python as .tool-versions pins them: setup-uv sets UV_PYTHON from it, and uv installs that Python itself.
+      # setup-uv caches uv's downloads, keyed on (among others) uv.lock.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: ".tool-versions"
 
       - name: Install redis-server
         # For the render queue's script's tests against a real Redis (tests/services/test_render_jobs.py starts its
@@ -88,6 +90,8 @@ jobs:
           submodules: true
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: ".tool-versions"
 
       - name: Type check
         run: uv run --locked ty check
@@ -137,6 +141,10 @@ jobs:
         if: matrix.image == 'broker'
         run: python3 scripts/fetch_geodata.py versions | tee -a "$GITHUB_OUTPUT"
 
+      # The Python version .tool-versions pins, for the python images' tag (UV_PYTHON, a build arg).
+      - name: Python version
+        run: echo "UV_PYTHON=$(awk '$1 == "python" { print $2 }' .tool-versions)" | tee -a "$GITHUB_ENV"
+
       # The Debian upgrades waiting in the image's python base, hashed (APT_UPGRADES): the layer that applies them is
       # rebuilt when this changes, rather than coming from the cache with an upgrade from before a security fix.
       - name: Pending Debian upgrades
@@ -146,6 +154,7 @@ jobs:
           DOCKERFILE: ${{ matrix.context || matrix.image }}/Dockerfile
         run: |
           base="$(awk '$1 == "FROM" && $2 ~ /^python:/ && NF == 2 { b = $2 } END { print b }' "$DOCKERFILE")"
+          base="${base//\$\{UV_PYTHON\}/$UV_PYTHON}"
           echo "upgrades=$(docker run --rm "$base" sh -c 'apt-get update -qq && apt list --upgradable 2>/dev/null' | sha256sum | cut -c1-16)" | tee -a "$GITHUB_OUTPUT"
 
       # Into the runner's Docker, for the steps below. Each image's layers are kept in the Actions cache (its own
@@ -170,6 +179,7 @@ jobs:
             MTA_VERSION=${{ steps.geodata.outputs.mta }}
             LAMETRO_VERSION=${{ steps.geodata.outputs.lametro }}
             APT_UPGRADES=${{ steps.apt.outputs.upgrades }}
+            UV_PYTHON=${{ env.UV_PYTHON }}
 
       # Fixable HIGH/CRITICAL vulnerabilities in the image's OS packages, the broker's Python packages and the Go
       # binaries inside the infra images, plus Dockerfile misconfigurations. Accepted findings live in

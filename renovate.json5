@@ -4,13 +4,14 @@
   // PRs): config:recommended, semantic commits, a daily schedule in Europe/London, and one `chore(deps): update
   // dependencies` PR grouping every manager's updates, major ones included. Security fixes still come as their own PRs,
   // at any time. config:recommended finds the package files itself: uv.lock, package.json and package-lock.json
-  // (Biome), every Dockerfile, docker-compose.yml, sqlite-web/requirements.txt (pinned with hashes, which Renovate
-  // updates too), infra/cloudflare's Terraform providers and tflint plugin, and the workflows' actions. pyproject.toml
-  // gives its dependencies no versions, so there is nothing in it to bump: uv.lock moves as a whole when Renovate
+  // (Biome), .tool-versions (uv, and Python, which the Dockerfiles' python images take from it), every Dockerfile,
+  // docker-compose.yml, sqlite-web/requirements.txt (pinned with hashes, which Renovate updates too),
+  // infra/cloudflare's Terraform providers and tflint plugin, and the workflows' actions. pyproject.toml gives its
+  // dependencies no versions, so there is nothing in it to bump: uv.lock moves as a whole when Renovate
   // relocks it. It ignores vendor/: countdown-api's submodule is bumped by bump-countdown-api.yml.
   //
-  // This file adds only what is this repository's own: cloning the submodule, the pre-commit manager, Terraform's
-  // version in cloudflare.yml, and keeping Python's minor and major versions out of Renovate's hands.
+  // This file adds only what is this repository's own: cloning the submodule, the pre-commit manager and Terraform's
+  // version in cloudflare.yml.
   extends: ["github>nvorkinn/.github#v1.10.0"],
   // vendor/countdown-api is a path dependency, so `uv lock` (which refreshes uv.lock with each update) fails without it
   // checked out.
@@ -31,17 +32,6 @@
       depNameTemplate: "hashicorp/terraform",
       datasourceTemplate: "github-releases",
       extractVersionTemplate: "^v(?<version>.*)$",
-    },
-  ],
-  packageRules: [
-    {
-      // The broker's Python moves with .python-version, by hand: a newer one than the tests run on goes untested, and
-      // can lack wheels (pyyaml has none for 3.15, so it built from source, slowly under QEMU). This covers the
-      // Dockerfiles' python images and .python-version itself.
-      matchDatasources: ["docker"],
-      matchPackageNames: ["python"],
-      matchUpdateTypes: ["minor", "major"],
-      enabled: false,
     },
   ],
 }
