@@ -1,7 +1,9 @@
 # The IP location data the settings page suggests a weather place from (broker/services/geoip.py).
 # Data, not code, so it is fetched once on the build machine whatever platform the image is for.
-# UV_PYTHON is the Python version in .tool-versions, which the workflows pass in: the one the tests run on.
+# UV_PYTHON and UV_VERSION are the Python and uv versions in .tool-versions, which the workflows pass in: the ones the
+# tests run on.
 ARG UV_PYTHON
+ARG UV_VERSION
 FROM --platform=$BUILDPLATFORM python:${UV_PYTHON}-slim AS fetch
 COPY scripts/fetch_geodata.py /
 
@@ -36,7 +38,7 @@ FROM fetch AS lametro
 ARG LAMETRO_VERSION
 RUN python /fetch_geodata.py lametro /geodata
 
-FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
+FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
 # The Python .tool-versions pins (UV_PYTHON, above), which the tests run on.
 FROM python:${UV_PYTHON}-slim
