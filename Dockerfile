@@ -1,6 +1,8 @@
 # The IP location data the settings page suggests a weather place from (broker/services/geoip.py).
 # Data, not code, so it is fetched once on the build machine whatever platform the image is for.
-FROM --platform=$BUILDPLATFORM python:3.14-slim AS fetch
+# UV_PYTHON is the Python version in .tool-versions, which the workflows pass in: the one the tests run on.
+ARG UV_PYTHON
+FROM --platform=$BUILDPLATFORM python:${UV_PYTHON}-slim AS fetch
 COPY scripts/fetch_geodata.py /
 
 # One stage and one layer per file, each keyed on its version on the server (`fetch_geodata.py versions`, which the
@@ -36,8 +38,10 @@ RUN python /fetch_geodata.py lametro /geodata
 
 FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
-# The Python .python-version pins, which the tests run on (Renovate leaves its minor version alone).
-FROM python:3.14-slim
+# The Python .tool-versions pins (UV_PYTHON, above), which the tests run on.
+FROM python:${UV_PYTHON}-slim
+# Again in this stage, so uv picks that Python too.
+ARG UV_PYTHON
 
 # Debian's security fixes the base image hasn't been rebuilt on yet (`.trivyignore` lists none for it), and no pip: the
 # app runs from /app/.venv, which uv fills, so the base interpreter's pip (and the copies of msgpack, setuptools and

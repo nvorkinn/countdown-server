@@ -2,7 +2,9 @@
 # (the compose profile `db-viewer`, which config/<environment>.env's DB_VIEWER turns on). Upstream publishes only an
 # unversioned `latest` image, so it is built here from PyPI, pinned with hashes in requirements.txt
 # (`uv pip compile --generate-hashes requirements.in -o requirements.txt` to bump it).
-FROM python:3.14-slim
+# UV_PYTHON is .tool-versions' Python, which the workflows pass in.
+ARG UV_PYTHON
+FROM python:${UV_PYTHON}-slim
 
 # Debian's security fixes the base image hasn't been rebuilt on yet, then sqlite-web, then pip goes: nothing runs it
 # after the install, and Trivy flags the copies of msgpack, setuptools and urllib3 inside it.
