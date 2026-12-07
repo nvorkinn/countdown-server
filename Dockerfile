@@ -52,12 +52,13 @@ WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1
 
-# The dependencies as uv.lock pins them (no dev group), in /app/.venv. vendor/countdown-api (the store contract) is
-# installed editable, so it has to stay where it is. uv is only mounted and keeps no cache, so neither is left behind.
+# The dependencies as uv.lock pins them (no dev or lint group), in /app/.venv. vendor/countdown-api (the store
+# contract) is installed editable, so it has to stay where it is. uv is only mounted and keeps no cache, so neither is
+# left behind.
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 COPY vendor/countdown-api/ vendor/countdown-api/
 COPY pyproject.toml uv.lock ./
-RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv uv sync --locked --no-dev --no-cache
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv uv sync --locked --no-default-groups --no-cache
 ENV PATH="/app/.venv/bin:$PATH"
 
 COPY --from=dbip /geodata/ geodata/
