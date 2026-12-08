@@ -1,5 +1,5 @@
 line-length = 120
-target-version = "py314"
+target-version = "py315"
 # vendor/ is the countdown-api submodule: linted by its own repository.
 extend-exclude = [".venv", "vendor"]
 
