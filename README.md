@@ -376,7 +376,7 @@ rest:
 
 ## Development
 
-Python 3.14 and [uv](https://docs.astral.sh/uv/). Clone with the submodule:
+Python 3.15 and [uv](https://docs.astral.sh/uv/). Clone with the submodule:
 
 ```bash
 git clone --recurse-submodules https://github.com/nvorkinn/countdown-server.git   # or: git submodule update --init
