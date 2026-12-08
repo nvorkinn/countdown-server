@@ -905,6 +905,11 @@
             margin-bottom: 26px;
         }
 
+        /* The admin's page sits right under the account, the two one group above the screens. */
+        .nav-account:has(+ .nav-admin) {
+            margin-bottom: 2px;
+        }
+
         .nav-add {
             display: block;
             margin-top: 10px;
@@ -2226,8 +2231,9 @@
     <aside class="sidebar" id="sidebar">
         <a class="sidebar-brand" href="{{ url_for('pages.index') }}"><img class="brand-logo" src="{{ url_for('static', filename='countdown-pill.svg') }}" alt="Countdown" width="172" height="34"></a>
         <nav class="sidebar-nav" aria-label="Settings">
-            {# Icons: a person for the account, a screen for each screen (stroke-only, in the row's colour). #}
+            {# Icons: a person for the account, a shield for the admin's page, a screen for each screen (stroke-only, in the row's colour). #}
             <a href="{{ url_for('account.account') }}" class="nav-item nav-account{% if on_account %} current{% endif %}"{% if on_account %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Account</a>
+            {% if is_admin %}<a href="{{ url_for('admin.admin_page') }}" class="nav-item nav-account nav-admin{% if on_admin %} current{% endif %}"{% if on_admin %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/></svg>Admin</a>{% endif %}
             <p class="nav-heading" id="screensHeading">Screens</p>
             <ul class="nav-list" aria-labelledby="screensHeading">
                 {% for screen in screens %}

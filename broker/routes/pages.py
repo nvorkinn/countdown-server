@@ -15,6 +15,7 @@ from broker.api_docs import Response as Schemas
 from broker.auth import (
     current_groups,
     current_user,
+    is_admin,
     paired_device_id,
     require_paired_user,
     require_user_id,
@@ -233,19 +234,23 @@ def _write_subscriptions_to_redis() -> None:
 def screens() -> dict[str, list[dict[str, str | bool]] | bool]:
     """List the signed-in user's screens, for the sidebar on every page: [{id, label, current}], and what's open.
 
-    That's a screen's page, the one adding a screen (adding_screen) or the account's (on_account).
+    That's a screen's page, the one adding a screen (adding_screen), the account's (on_account) or, for an admin
+    (is_admin), the admin's (on_admin).
     """
     devices = user_devices()
     if not devices:
         return {"screens": []}
-    # On the page adding a screen, or the account's, that's what the sidebar marks rather than a screen.
+    # On the page adding a screen, the account's or the admin's, that's what the sidebar marks rather than a screen.
     adding = request.endpoint == "pages.add_screen"
     on_account = request.blueprint == "account"
-    current = None if adding or on_account else g.get("device_id") or devices[0].device_id
+    on_admin = request.blueprint == "admin"
+    current = None if adding or on_account or on_admin else g.get("device_id") or devices[0].device_id
     return {
         "screens": [{"id": d.device_id, "label": screen_label(d), "current": d.device_id == current} for d in devices],
         "adding_screen": adding,
         "on_account": on_account,
+        "is_admin": is_admin(),
+        "on_admin": on_admin,
     }
 
 

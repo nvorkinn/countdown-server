@@ -34,6 +34,8 @@ erDiagram
         string device_name "friendly name"
         datetime last_seen_at
         datetime display_last_seen_at
+        string type "epaper or touchscreen"
+        string update_channel "stable or beta; a touchscreen's, set by an admin"
     }
     device_users {
         string device_id PK, FK
@@ -172,7 +174,7 @@ erDiagram
 
 | Table | One row per | Notes |
 |---|---|---|
-| `devices` | screen | Created when the screen registers. Who it's linked to is in `device_users`. `last_seen_at` and `display_last_seen_at` are updated at most once a minute; the latter decides whether the pool still draws the screen. |
+| `devices` | screen | Created when the screen registers. Who it's linked to is in `device_users`. `last_seen_at` and `display_last_seen_at` are updated at most once a minute; the latter decides whether the pool still draws the screen. `update_channel` is which releases a touchscreen's updater installs: `stable` for every device until an admin moves it. |
 | `device_users` | screen | A user linked to a device, with a role: its one `owner` (a partial unique index allows one), or a `member` (none yet). An e-paper screen has just its owner's row. The user id is a plain string (there's no users table). `Device.owner` reads and sets the owner's row, in Python and in queries. |
 | `device_config` | screen | Created at registration with the size the screen reported. `tfl_stop_ids` holds TfL and Entur (`NSR:...`) stops in the owner's order. |
 | `pairing_codes` | live code | 10 minutes, one use. Expired codes are swept whenever a new one is issued. |

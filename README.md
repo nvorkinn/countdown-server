@@ -216,6 +216,18 @@ in the background (`broker/services/telemetry.py`), and a failure never fails th
   which version failed and how, then each of the update's journal lines at its own level and time, with its systemd
   `unit`; every line carries the failed `version` and the `update_result` (`failed` or `rolled_back`).
 
+**Update channels.** Every touchscreen is on an update channel, `stable` or `beta` (`devices.update_channel`), which
+its config answers as `update_channel` for its updater: every touchscreen starts on `stable`. It's read-only there:
+neither a whole save (`PUT /api/devices/config`, which may send it back as it came, whatever it says) nor a section's
+changes it. Only an admin moves one, on the settings site (`broker/routes/admin.py`): **`GET /api/admin/devices`**
+(`AdminDevices`) lists every touchscreen, a touchscreen that registered itself and no one has paired too, with its name,
+whether it's paired, when it was last seen and its channel; **`PUT /api/admin/devices/<device_id>/update-channel`**
+(`UpdateChannelChange`, answering the `AdminTouchscreen`; `404` for no such device, `409` for an e-paper screen) moves
+one. **`/admin`** is the page that does both, a stable/beta switch for each touchscreen. Admins are the members of
+the Pocket ID group `ADMIN_GROUP` names (`admins`, the group the log, metric and database viewers are for), as the
+login's `Remote-Groups` header says: without a login these are a `401`, for anyone else signed in a `403`, and with
+no `ADMIN_GROUP` set no one is an admin.
+
 ## Pairing and settings
 
 Every browser page needs a Pocket ID login as a member of the group `countdown`. Caddy forward-auths the request to

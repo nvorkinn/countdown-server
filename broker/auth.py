@@ -178,6 +178,26 @@ def current_groups() -> frozenset[str]:
     return frozenset(name for part in header.split(",") if (name := part.strip()))
 
 
+def is_admin() -> bool:
+    """Whether the signed-in user is an admin: in the Pocket ID group ADMIN_GROUP names. With none set, no one is."""
+    group = current_app.config["ADMIN_GROUP"]
+    return bool(group) and current_user() is not None and group in current_groups()
+
+
+def require_admin(view: View) -> View:
+    """Protect a route for the server's admins (is_admin): a 401 without a login, a 403 for anyone else signed in."""
+
+    @functools.wraps(view)
+    def wrapped(*args: object, **kwargs: object) -> ResponseReturnValue:
+        if current_user() is None:
+            return jsonify(error="sign in as an admin"), 401
+        if not is_admin():
+            return jsonify(error="only an admin may"), 403
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
 def user_devices() -> list[Device]:
     """Return the devices the signed-in user is paired with, the one paired most recently first."""
     user = current_user()

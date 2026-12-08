@@ -21,6 +21,9 @@ if TYPE_CHECKING:
 
 # What kind of device it is (Device.type, DEVICE_TYPES below), the store contract's DeviceType.
 type DeviceType = Literal["epaper", "touchscreen"]
+# Which releases a touchscreen's updater installs (Device.update_channel, UPDATE_CHANNELS below), the store contract's
+# UpdateChannel.
+type UpdateChannel = Literal["stable", "beta"]
 
 
 class Device(Model):
@@ -44,6 +47,9 @@ class Device(Model):
     # What kind of device it is, one of DEVICE_TYPES, as it said at registration: an e-paper screen, which shows the
     # frames the render pool draws, or a touchscreen, which draws itself from its config (GET /api/devices/config).
     type: Mapped[DeviceType] = mapped_column(String, default="epaper", server_default=text("'epaper'"))
+    # Which releases a touchscreen's updater installs, one of UPDATE_CHANNELS, which its config's update_channel
+    # answers. Every device starts on stable; only an admin moves one (routes/admin.py), never its owner or a save.
+    update_channel: Mapped[UpdateChannel] = mapped_column(String, default="stable", server_default=text("'stable'"))
 
     config: Mapped[DeviceConfig | None] = relationship(back_populates="device", cascade="all, delete-orphan")
     pairing_codes: Mapped[list[PairingCode]] = relationship(back_populates="device", cascade="all, delete-orphan")
@@ -184,6 +190,7 @@ PARCEL_KEPT_HOURS = {"0": "Not kept", "1": "1 hour", "4": "4 hours", "24": "A da
 FRAME_FORMATS: tuple[FrameFormat, ...] = ("mono-1bpp-packed", "png")
 # What a device may say it is at registration (Device.type); a device that doesn't say is an e-paper screen.
 DEVICE_TYPES: tuple[DeviceType, ...] = ("epaper", "touchscreen")
+UPDATE_CHANNELS: tuple[UpdateChannel, ...] = ("stable", "beta")
 # A touchscreen's own settings (the store contract's Touchscreen), each by its form value with what the config page
 # calls it. Only a touchscreen's page shows them.
 THEMES = {"day": "Day", "auto": "Auto", "night": "Night"}
