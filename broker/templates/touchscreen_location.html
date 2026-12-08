@@ -1,6 +1,6 @@
 {# The location step of a touchscreen's setup on its owner's phone (routes/setup_location.py), a page for each of
    its views: `start`, `postcodes`, `type`, `stops` and `done`. They follow the pages the touchscreen had for this
-   step, in the same words. Plain forms: only "Use my location" needs a script (static/touchscreen_location.js). #}
+   step, in the same words, a postcode being a ZIP code (`code`) where the place is in the US. Plain forms: only "Use my location" needs a script (static/touchscreen_location.js). #}
 {% extends "touchscreen_base.html" %}
 {% from "_touchscreen_marks.html" import tick %}
 
@@ -30,7 +30,7 @@
     </form>
     <p class="note" id="locating" role="status" hidden>Finding where you are…</p>
     <div class="actions">
-        <a class="button is-quiet" id="typeIt" href="{{ url_for('setup_location.type_postcode', device_id=device_id) }}">Type my postcode</a>
+        <a class="button is-quiet" id="typeIt" href="{{ url_for('setup_location.type_postcode', device_id=device_id) }}">Type my {{ code }}</a>
         {{ skip() }}
     </div>
     <p class="note" id="setupOffline" role="status" hidden>Waiting for the touchscreen. Check that it is switched on and online.</p>
@@ -40,7 +40,7 @@
 
 {% elif view == "postcodes" %}
 <div class="step">
-    <h2 class="lead">Is this your postcode?</h2>
+    <h2 class="lead">Is this your {{ code }}?</h2>
     <form class="postcodes" method="POST" action="{{ url_for('setup_location.postcode', device_id=device_id) }}">
         <button type="submit" class="postcode is-best" name="postcode" value="{{ best }}">
             <span class="postcode-tag">Our best guess</span>
@@ -63,12 +63,12 @@
 
 {% elif view == "type" %}
 <div class="step">
-    <h2 class="lead">What's your postcode?</h2>
+    <h2 class="lead">What's your {{ code }}?</h2>
     {% if note %}<p class="note">{{ note }}</p>{% endif %}
     {% if error %}<p class="problem" role="alert">{{ error }}</p>{% endif %}
     <form class="panel" method="POST" action="{{ url_for('setup_location.postcode', device_id=device_id) }}">
         <input type="text" name="postcode" class="input is-postcode" maxlength="10" autocomplete="postal-code"
-               autocapitalize="characters" spellcheck="false" value="{{ typed or '' }}" aria-label="Postcode"
+               autocapitalize="characters" spellcheck="false" value="{{ typed or '' }}" aria-label="{{ "ZIP code" if us else "Postcode" }}"
                required autofocus>
         <button type="submit" class="button">Use</button>
     </form>

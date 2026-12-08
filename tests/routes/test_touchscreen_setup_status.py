@@ -210,7 +210,7 @@ def test_the_whole_setup_runs_in_step_from_pairing_to_done(app, client, anonymou
     assert _report(client, {"soloist_device": DEVICE_NAME}).step == "soloist_sign_in"
     pick = _phone(client, device_id).get_data(as_text=True)
     assert 'data-step="soloist_sign_in"' in pick
-    assert f"<strong>{DEVICE_NAME}</strong>" in pick
+    assert f"select <b>{DEVICE_NAME}</b> as the speaker" in pick
     assert '<a class="button" href="https://open.spotify.com/">Open Spotify</a>' in pick
     assert "data-reload-after-s" not in pick
 
@@ -243,6 +243,11 @@ def test_the_spotify_and_bluetooth_steps_show_the_touchscreens_drawings(app, cli
     pick = _phone(client, device_id).get_data(as_text=True)
     assert '<div class="spotify-pick" aria-hidden="true">' in pick
     assert f"<span>{DEVICE_NAME}</span>" in pick
+    # The name, for the page to tell a name reported later from the one it shows.
+    assert f'data-device="{DEVICE_NAME}"' in pick
+    # Once it has signed in, the page says so, and Continue goes on (touchscreen_setup.js shows it).
+    assert '<div id="setupSignedIn" hidden>' in pick
+    assert f'<a class="button" id="setupContinue" href="/device/{device_id}/setup">Continue</a>' in pick
     assert DRAWINGS_STYLESHEET in pick
 
     # Opening Bluetooth on the phone (OpenBluetooth).
@@ -252,6 +257,20 @@ def test_the_spotify_and_bluetooth_steps_show_the_touchscreens_drawings(app, cli
     bluetooth = _phone(client, device_id).get_data(as_text=True)
     assert '<div class="wifi-share phone-bluetooth" aria-hidden="true">' in bluetooth
     assert DRAWINGS_STYLESHEET in bluetooth
+
+
+def test_before_the_touchscreen_reports_its_name_the_spotify_step_says_the_touchscreen(app, client, anonymous_client):
+    device_id = _following(app, client)
+    _key_saved(client, anonymous_client, device_id)
+    assert _status(client).step == "soloist_sign_in"
+
+    pick = _phone(client, device_id).get_data(as_text=True)
+
+    # Named by touchscreen_setup.js as soon as it does.
+    assert "pick the touchscreen in the device list" in pick
+    assert 'id="setupPickNote"' in pick
+    assert "<span>the touchscreen</span>" in pick
+    assert "data-device" not in pick
 
 
 def test_every_step_shows_until_the_touchscreen_says_it_has_finished(app, client, anonymous_client):
