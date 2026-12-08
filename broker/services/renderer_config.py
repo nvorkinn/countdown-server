@@ -131,6 +131,8 @@ def build(config: DeviceConfig, *, pairing_code: str | None) -> ConfigResponse:
             podcasts=TouchscreenPodcasts(enabled=config.podcasts_enabled, pinned=list(config.podcasts_pinned)),
             # Saved only as the contract's TouchscreenLights (config_sections), or not at all: no light controls.
             lights=TouchscreenLights.model_validate(config.lights) if config.lights is not None else None,
+            # The admin's, not the owner's (routes/admin.py): which releases its updater installs.
+            update_channel=config.device.update_channel,
         )
     return EpaperConfig(
         device_id=device_id,

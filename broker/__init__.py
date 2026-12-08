@@ -14,6 +14,7 @@ from . import db as db_module
 from .auth import current_username
 from .routes import (
     account,
+    admin,
     apple_music_link,
     backgrounds,
     clips,
@@ -93,6 +94,7 @@ def create_app() -> Flask:
     app.register_blueprint(apple_music_link.bp)
     app.register_blueprint(pages.bp)
     app.register_blueprint(account.bp)
+    app.register_blueprint(admin.bp)
     app.register_blueprint(register.bp)
     app.register_blueprint(soloist_page.bp)
     app.register_blueprint(spotify_sign_in_page.bp)

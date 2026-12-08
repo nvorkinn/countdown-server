@@ -107,6 +107,9 @@ CONFIGS = {"epaper": EpaperConfig, "touchscreen": TouchscreenConfig}
 # What a touchscreen's own settings panel changes, and so what a PUT may: its look, when it sleeps, its clock, its
 # language, how it shows lyrics, how soon it mentions a holiday, its Podcasts tab, and the lights it may control.
 SAVED_HERE = frozenset({"clock_format", "language", "style", "display", "lyrics", "holidays", "podcasts", "lights"})
+# What a PUT sends back as it came and is never saved from it, whatever it says: the update channel, which only an
+# admin sets (routes/admin.py). So a save made before an admin's change, sending the old one, still saves the rest.
+IGNORED_HERE = frozenset({"update_channel"})
 
 
 class Config(RootModel[ConfigResponse]):
@@ -313,9 +316,9 @@ def put_config(device_id: str) -> ResponseReturnValue:
     """Save a touchscreen's own settings from the whole config it sends, and answer the config as saved.
 
     400 for a config the contract doesn't allow (whoever sends it) or that changes anything but SAVED_HERE (read-only
-    fields included), 409 for a device no one has paired yet, or an e-paper screen, which has no settings panel of its
-    own, and for an If-Match that isn't the config's version any more; 403 when its owner doesn't approve the save
-    (accounts.approves_device_save).
+    fields included, but for IGNORED_HERE, which is never saved from it), 409 for a device no one has paired yet, or
+    an e-paper screen, which has no settings panel of its own, and for an If-Match that isn't the config's version
+    any more; 403 when its owner doesn't approve the save (accounts.approves_device_save).
     """
     device = db.session.get_one(Device, device_id)
     config = _locked_config(device_id)
@@ -331,7 +334,7 @@ def put_config(device_id: str) -> ResponseReturnValue:
     _keep_left_out(sent, current)
     changed = sorted(
         name
-        for name in type(current).model_fields
+        for name in type(current).model_fields.keys() - IGNORED_HERE
         if name in sent.model_fields_set and getattr(sent, name) != getattr(current, name)
     )
     podcasts_turned = "podcasts" in changed

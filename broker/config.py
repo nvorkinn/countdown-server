@@ -35,6 +35,9 @@ def load(app: Flask) -> None:
     # The name (not the id) of the Pocket ID group whose members may use Podcasts (NRK): the rest see no Podcasts tab,
     # NRK link or podcast routes. Unset, everyone may.
     app.config["PODCASTS_GROUP"] = os.environ.get("PODCASTS_GROUP", "").strip()
+    # The name (not the id) of the Pocket ID group whose members are the server's admins: they see every touchscreen
+    # and set its update channel (routes/admin.py). Unset (the default), no one is.
+    app.config["ADMIN_GROUP"] = os.environ.get("ADMIN_GROUP", "").strip()
     # Where Pocket ID sends a new user after they've added a passkey: the settings site. Unset, the site the sign-up
     # page was served from.
     app.config["SITE_URL"] = os.environ.get("SITE_URL", "").rstrip("/")

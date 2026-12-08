@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+
+{% block title %}Admin · Countdown{% endblock %}
+{% block heading %}{% endblock %}
+
+{% block hero %}
+<section class="hero">
+    <div>
+        <p class="kicker">Admin</p>
+        <h1>Touchscreens</h1>
+        <p class="hero-lede">Every touchscreen on the server, paired or not. Each one's updater installs the releases of its channel: stable, or beta as well.</p>
+    </div>
+</section>
+{% endblock %}
+
+{% block content %}
+<div class="settings">
+    <section class="section">
+        <header class="card-header">
+            <h2 class="card-title">Update channels</h2>
+        </header>
+        {% if not touchscreens %}
+            <p class="form-hint">No touchscreen has registered yet.</p>
+        {% endif %}
+        {% for touchscreen in touchscreens %}
+            <div class="service-row admin-touchscreen">
+                <div class="admin-touchscreen-about">
+                    <span class="service-name">{{ touchscreen.name or 'Unnamed touchscreen' }}</span>
+                    <span class="admin-touchscreen-id">{{ touchscreen.device_id }}</span>
+                    <span class="form-hint">{% if touchscreen.last_seen %}Last seen <time datetime="{{ touchscreen.last_seen.isoformat() }}">{{ touchscreen.last_seen.strftime('%-d %b %Y, %H:%M') }} UTC</time>{% else %}Not seen yet{% endif %}</span>
+                </div>
+                <div class="service-actions">
+                    <span class="status-pill {{ 'status-linked' if touchscreen.paired else 'status-unlinked' }}">{{ 'Paired' if touchscreen.paired else 'Not paired' }}</span>
+                    <fieldset class="admin-channel" data-url="{{ url_for('admin.set_touchscreen_update_channel', device_id=touchscreen.device_id) }}">
+                        <legend class="visually-hidden">Update channel for {{ touchscreen.name or touchscreen.device_id }}</legend>
+                        <div class="segmented">
+                            {% for channel in ('stable', 'beta') %}
+                                <input type="radio" id="channel_{{ touchscreen.device_id }}_{{ channel }}" name="channel_{{ touchscreen.device_id }}" value="{{ channel }}"{% if touchscreen.update_channel == channel %} checked{% endif %}>
+                                <label for="channel_{{ touchscreen.device_id }}_{{ channel }}">{{ channel | capitalize }}</label>
+                            {% endfor %}
+                        </div>
+                    </fieldset>
+                </div>
+            </div>
+        {% endfor %}
+        <p id="adminError" class="form-hint" role="alert" hidden></p>
+    </section>
+</div>
+
+<style>
+    .admin-touchscreen {
+        align-items: center;
+    }
+
+    .admin-touchscreen-about {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+    }
+
+    .admin-touchscreen-about .form-hint {
+        margin: 0;
+    }
+
+    .admin-touchscreen-id {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--text-muted);
+    }
+
+    .admin-channel {
+        border: 0;
+        margin: 0;
+        padding: 0;
+        min-width: 0;
+    }
+
+    .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+</style>
+<script>
+    // Each switch saves at once (setTouchscreenUpdateChannel); one that fails goes back to the channel it was on.
+    (() => {
+        const error = document.getElementById('adminError');
+        document.querySelectorAll('.admin-channel').forEach(fieldset => {
+            let saved = fieldset.querySelector('input:checked')?.value;
+            fieldset.addEventListener('change', async event => {
+                const channel = event.target.value;
+                fieldset.disabled = true;
+                error.hidden = true;
+                try {
+                    const response = await fetch(fieldset.dataset.url, {
+                        method: 'PUT',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({update_channel: channel}),
+                    });
+                    if (!response.ok) {
+                        throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+                    }
+                    saved = (await response.json()).update_channel;
+                } catch (failure) {
+                    error.textContent = `Couldn't change the channel: ${failure.message}`;
+                    error.hidden = false;
+                }
+                fieldset.querySelector(`input[value="${saved}"]`).checked = true;
+                fieldset.disabled = false;
+            });
+        });
+    })();
+</script>
+{% endblock %}
