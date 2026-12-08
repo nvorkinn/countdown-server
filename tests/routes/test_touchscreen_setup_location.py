@@ -472,3 +472,59 @@ def test_when_tfl_fails_the_postcode_is_saved_without_stops_logging_no_position(
 
     assert "You're all set!" in page
     assert str(POSTCODE["latitude"]) not in caplog.text
+
+
+# --- a ZIP code in the US -------------------------------------------------------------------------
+
+
+def _in_us(app, device_id):
+    with app.app_context():
+        db.session.get_one(DeviceConfig, device_id).weather_country_code = "US"
+        db.session.commit()
+
+
+def test_the_pages_say_postcode_outside_the_us(client, at_location):
+    start = _html(client.get(_url(at_location)))
+    typing = _html(client.get(_url(at_location, "/type")))
+
+    assert "Type my postcode" in start
+    assert "What's your postcode?" in typing
+    assert 'aria-label="Postcode"' in typing
+    assert "ZIP" not in start + typing
+
+
+def test_a_screen_whose_weather_is_in_the_us_is_asked_for_its_zip_code(app, client, at_location):
+    _in_us(app, at_location)
+
+    start = _html(client.get(_url(at_location)))
+    typing = _html(client.get(_url(at_location, "/type"), query_string={"located": "no"}))
+
+    assert "Type my ZIP code" in start
+    assert "What's your ZIP code?" in typing
+    assert 'aria-label="ZIP code"' in typing
+    assert "Type your ZIP code instead" in typing
+    assert "Type my postcode" not in start
+    assert "your postcode" not in typing
+
+
+def test_zip_codes_found_near_the_phone_are_zip_codes(client, at_location, monkeypatch):
+    found = [{"postcode": "10036", "latitude": 40.76, "longitude": -73.99, "distance": 120, "country": "US"}]
+    monkeypatch.setattr(pages, "_postcodes_near", lambda *_: found)
+
+    page = _html(client.post(_url(at_location, "/near"), data=POSITION))
+
+    assert "Is this your ZIP code?" in page
+
+
+def test_a_typed_zip_code_is_called_one_and_a_typed_postcode_a_postcode(app, client, at_location, monkeypatch):
+    # Whatever the screen's weather says, what was typed tells.
+    _in_us(app, at_location)
+    monkeypatch.setattr(pages.setup_location, "find_postcode", lambda _: None)
+
+    zip_code = _html(client.post(_url(at_location, "/postcode"), data={"postcode": "10036"}))
+    postcode = _html(client.post(_url(at_location, "/postcode"), data={"postcode": "SE17 2PU"}))
+
+    assert "Hmm, we couldn't find that ZIP code." in zip_code
+    assert "What's your ZIP code?" in zip_code
+    assert "Hmm, we couldn't find that postcode." in postcode
+    assert "What's your postcode?" in postcode

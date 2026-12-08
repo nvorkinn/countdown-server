@@ -9,8 +9,9 @@ from there:
 3. the stations and bus stops near the postcode, to tick (`postcode`);
 4. the save (`save`), which ends the step, and says what was set.
 
-A position is posted, never part of an address, and neither it nor a postcode is logged. Anywhere but at that step, each
-of these goes back to the setup's own address, which sends the phone wherever is next.
+In the US the pages say "ZIP code" for a postcode (`_in_us`). A position is posted, never part of an address, and
+neither it nor a postcode is logged. Anywhere but at that step, each of these goes back to the
+setup's own address, which sends the phone wherever is next.
 """
 
 import math
@@ -28,6 +29,7 @@ from broker.routes.location import MAX_LATITUDE, MAX_LONGITUDE, _postcodes_near
 from broker.routes.pages import _contract_errors, _publish_saved
 from broker.routes.place_search import _same_place
 from broker.services import config_sections, geoip, setup_location, touchscreen_setup
+from broker.services.postcodes import normalize_postcode, postcode_country
 
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
@@ -62,9 +64,12 @@ FALLBACK_LINE_COLOURS = ("#3a4252", "#fff")
 _STATION_SUFFIX = re.compile(r" (Underground|DLR|Rail) Station$")
 KILOMETRE = 1000
 
-UNKNOWN = "Hmm, we couldn't find that postcode."
+UNKNOWN = "Hmm, we couldn't find that {code}."
 FAILED = "Something went wrong there. Try again?"
 NOT_ONE = "That doesn't look like a UK or Norwegian postcode, or a US ZIP code."
+# Why the owner is asked to type it, in the words for where the place seems to be ({code}: postcode or ZIP code).
+NO_POSITION = "We couldn't get this phone's location. Type your {code} instead."
+NONE_NEAR = "We couldn't find a {code} near you. Type it in instead."
 
 
 def _at_step(view: Any) -> Any:  # noqa: ANN401 -- a view, wrapped
@@ -85,13 +90,34 @@ def _at_step(view: Any) -> Any:  # noqa: ANN401 -- a view, wrapped
     return require_paired_user(wrapped)
 
 
-def _page(view: str, **context: Any) -> Response:  # noqa: ANN401 -- whatever the view shows
+def _page(view: str, *, us: bool | None = None, **context: Any) -> Response:  # noqa: ANN401 -- whatever the view shows
+    """Render a view; `us` says the place is in the US, so a postcode is a ZIP code, and is guessed when not known."""
+    if us is None:
+        us = _in_us()
     response = current_app.make_response(
-        render_template("touchscreen_location.html", view=view, device_id=g.device_id, **context)
+        render_template(
+            "touchscreen_location.html", view=view, device_id=g.device_id, code=_code(us=us), us=us, **context
+        )
     )
     # Where someone lives: nothing keeps the page.
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def _code(*, us: bool) -> str:
+    """Return what the pages call a postcode: a ZIP code in the US, a postcode anywhere else."""
+    return "ZIP code" if us else "postcode"
+
+
+def _in_us(typed: str = "") -> bool:
+    """Whether the place is in the US, by what is known so far: a ZIP-shaped `typed`, else the screen's weather place.
+
+    Anything else typed (a UK or Norwegian postcode, or something that isn't one) says it isn't.
+    """
+    if typed.strip():
+        return postcode_country(normalize_postcode(typed) or "") == "US"
+    config = db.session.get(DeviceConfig, g.device_id)
+    return config is not None and config.weather_country_code == "US"
 
 
 @bp.get("")
@@ -111,24 +137,28 @@ def near() -> ResponseReturnValue:
     """
     position = _position(request.form.get("latitude"), request.form.get("longitude"))
     if position is None:
-        return _page("type", note="We couldn't get this phone's location. Type your postcode instead.")
+        return _type_page(note=NO_POSITION)
     accuracy = _number(request.form.get("accuracy")) or 0
     try:
         found = _postcodes_near(*position, max(accuracy, 0))
     except postcodes_io.PostcodesUnavailableError:
         found = []
     if not found:
-        return _page("type", note="We couldn't find a postcode near you. Type it in instead.")
+        return _type_page(note=NONE_NEAR)
     # The nearest as the best guess, the rest in a grid, which reads best in order.
-    return _page("postcodes", best=found[0]["postcode"], others=sorted(postcode["postcode"] for postcode in found[1:]))
+    return _page(
+        "postcodes",
+        us=found[0].get("country") == "US",
+        best=found[0]["postcode"],
+        others=sorted(postcode["postcode"] for postcode in found[1:]),
+    )
 
 
 @bp.get("/type")
 @_at_step
 def type_postcode() -> ResponseReturnValue:
     """Show the box to type a postcode in; with ?located=no, say the phone's location couldn't be had."""
-    note = "We couldn't get this phone's location. Type your postcode instead." if "located" in request.args else None
-    return _page("type", note=note)
+    return _type_page(note=NO_POSITION if "located" in request.args else None)
 
 
 @bp.post("/postcode")
@@ -139,16 +169,17 @@ def postcode() -> ResponseReturnValue:
     try:
         place = setup_location.find_postcode(typed)
     except setup_location.NotAPostcodeError:
-        return _page("type", typed=typed, error=NOT_ONE)
+        return _type_page(typed=typed, error=NOT_ONE)
     except setup_location.LookupUnavailableError:
-        return _page("type", typed=typed, error=FAILED)
+        return _type_page(typed=typed, error=FAILED)
     if place is None:
-        return _page("type", typed=typed, error=UNKNOWN)
+        return _type_page(typed=typed, error=UNKNOWN)
     stations, bus_stops = setup_location.stops_near(place.latitude, place.longitude)
     if not stations and not bus_stops:
         return _save(place.postcode, (place.latitude, place.longitude), [])
     return _page(
         "stops",
+        us=_in_us(place.postcode),
         place=place,
         stations=[_station(stop) for stop in stations],
         bus_stops=[_bus_stop(stop) for stop in bus_stops],
@@ -189,12 +220,25 @@ def _save(postcode: str, position: tuple[float, float] | None, stop_ids: list[st
         problem = FAILED
     if problem is not None:
         db.session.rollback()
-        return _page("type", typed=postcode, error=problem)
+        return _type_page(typed=postcode, error=problem)
     saved_postcode, saved_stops = config.postcode, len(stop_ids[: setup_location.MOST_STOPS])
     db.session.commit()
     _publish_saved(g.device_id, turned=False)
     touchscreen_setup.location_done(g.device_id)
     return _page("done", postcode=saved_postcode, place=place["name"] if place else None, stop_count=saved_stops)
+
+
+def _type_page(*, typed: str = "", note: str | None = None, error: str | None = None) -> Response:
+    """Show the box to type a postcode in, with a note or an error, in the words for where the place seems to be."""
+    us = _in_us(typed)
+    code = _code(us=us)
+    return _page(
+        "type",
+        us=us,
+        typed=typed,
+        note=note.format(code=code) if note else None,
+        error=error.format(code=code) if error else None,
+    )
 
 
 def _weather_place(latitude: float, longitude: float) -> dict[str, Any] | None:
