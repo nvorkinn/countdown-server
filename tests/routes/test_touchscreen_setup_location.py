@@ -294,14 +294,14 @@ def test_a_postcode_shows_the_stations_and_bus_stops_near_it_to_tick(client, at_
 def test_only_so_many_stations_and_bus_stops_are_offered(client, at_location):
     _postcodes_io_knows()
     _tfl_finds(
-        *(_tube(f"940GZZLU{n}", f"Station {n} Underground Station", 300 + n, "Victoria") for n in range(5)),
+        *(_tube(f"940GZZLU{n}", f"Station {n} Underground Station", 300 + n, "Victoria") for n in range(7)),
         *(_bus(f"49000000{n}A", f"Stop {n}", "A", 100 + n, "1") for n in range(8)),
     )
 
     page = _html(client.post(_url(at_location, "/postcode"), data={"postcode": POSTCODE["postcode"]}))
 
     assert page.count("Underground") == 0
-    assert page.count('name="stop" value="940GZZLU') == 3
+    assert page.count('name="stop" value="940GZZLU') == 5
     assert page.count('name="stop" value="49000000') == 5
 
 
@@ -441,9 +441,9 @@ def test_a_save_takes_no_more_stops_than_the_page_offers(app, client, at_locatio
 
     page = _html(client.post(_url(at_location, "/save"), data=form))
 
-    assert "<li>8 stops</li>" in page
+    assert "<li>10 stops</li>" in page
     with app.app_context():
-        assert len(db.session.get_one(DeviceConfig, at_location).tfl_stop_ids) == 8
+        assert len(db.session.get_one(DeviceConfig, at_location).tfl_stop_ids) == 10
 
 
 @responses.activate
