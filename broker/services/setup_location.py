@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 # The longest postcode taken as typed: "SW1A  1AA" with a space or two to spare (the contract's lookupPostcode).
 MAX_TYPED = 10
 # The most stations and bus stops offered, so the page stays short: the rest are for the settings.
-MOST_STATIONS = 3
+MOST_STATIONS = 5
 MOST_BUS_STOPS = 5
 # The most of a bus stop's routes shown, the rest counted ("+3").
 MOST_ROUTES = 6
