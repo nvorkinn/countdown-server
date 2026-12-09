@@ -63,13 +63,13 @@ repos:
         files: ^\.github/workflows/
         types: [yaml]
         require_serial: true
-      # The pages' JS and CSS, with the Biome package-lock.json pins and biome.jsonc's scope (it skips files outside
+      # The pages' JS and CSS and the browser tests' TypeScript, with the Biome package-lock.json pins and biome.jsonc's scope (it skips files outside
       # it). Needs `npm ci` first.
       - id: biome
         name: biome
         entry: npx --no-install biome check --write --no-errors-on-unmatched --files-ignore-unknown=true
         language: system
-        types_or: [javascript, css]
+        types_or: [javascript, css, ts]
         require_serial: true
   - repo: https://github.com/rhysd/actionlint
     rev: v1.7.12

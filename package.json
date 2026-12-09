@@ -1,8 +1,15 @@
 {
   "name": "countdown-server-tools",
   "private": true,
-  "description": "The Node tools: Biome lints and formats the pages' JS and CSS (biome.jsonc).",
+  "description": "The Node tools: Biome lints and formats the pages' JS and CSS (biome.jsonc), and Playwright runs the browser tests (e2e/).",
+  "scripts": {
+    "test:e2e": "playwright test --config e2e/playwright.config.ts",
+    "typecheck:e2e": "tsc --project e2e"
+  },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9"
+    "@biomejs/biome": "^2.6.9",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }

@@ -30,3 +30,7 @@ override.tf.json
 
 # macOS
 .DS_Store
+
+# The browser tests (e2e/): a run's report and its failed tests' traces and screenshots.
+/e2e/test-results/
+/e2e/playwright-report/

@@ -89,7 +89,8 @@ DEP001 = ["PIL"]
 # (the python slim image has none), so it has to stay a runtime dependency.
 DEP002 = ["tzdata"]
 # fakeredis: only scripts/dev_server.py (the local settings site), a dev tool, outside the tests.
-DEP004 = ["fakeredis"]
+# responses: only scripts/e2e_server.py (the browser tests' server), the same.
+DEP004 = ["fakeredis", "responses"]
 
 [tool.deptry.package_module_name_map]
 # deptry reads the installed metadata for these too; listed so the mapping holds without an installed environment.
