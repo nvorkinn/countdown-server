@@ -100,6 +100,9 @@ export const STATES: State[] = [
             await touchscreen.pair(`someone-else-${randomUUID()}`);
             await page.goto(touchscreen.pairingUrl);
             await expect(page.getByText("already belongs to another account")).toBeVisible();
+            // The code's box asks for the focus as the page loads, and gets it only if the server's answer has shown
+            // it by then: here it always has it.
+            await page.getByRole("textbox").focus();
         },
     },
     {
