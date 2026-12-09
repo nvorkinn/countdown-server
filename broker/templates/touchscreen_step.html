@@ -23,7 +23,7 @@
      {% if soloist_device %}data-device="{{ soloist_device }}"{% endif %}
      {% if waiting %}data-reload-after-s="{{ reload_after_s }}"{% endif %}>
     {% if step == "soloist_sign_in" %}
-    <div id="setupPick">
+    <div class="step-part" id="setupPick">
         <h2 class="lead">The touchscreen now needs to sign in to Spotify for the first time.</h2>
         {#- Named by touchscreen_setup.js once the touchscreen reports its name, if it hadn't yet. #}
         <p class="note" id="setupPickNote">{% if soloist_device %}In your Spotify app, select <b>{{ soloist_device }}</b> as the speaker.{% else %}Open Spotify on this phone and pick the touchscreen in the device list.{% endif %} Then come back to this page.</p>
@@ -31,7 +31,7 @@
         <a class="button" href="https://open.spotify.com/">Open Spotify</a>
     </div>
     {#- Shown by touchscreen_setup.js once the touchscreen has signed in: the owner, back from Spotify, goes on. #}
-    <div id="setupSignedIn" hidden>
+    <div class="step-part" id="setupSignedIn" hidden>
         {{ tick() }}
         <h2 class="lead" role="status">Successful</h2>
         <p class="note">The touchscreen is signed in to Spotify.</p>

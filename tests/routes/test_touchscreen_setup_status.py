@@ -246,7 +246,7 @@ def test_the_spotify_and_bluetooth_steps_show_the_touchscreens_drawings(app, cli
     # The name, for the page to tell a name reported later from the one it shows.
     assert f'data-device="{DEVICE_NAME}"' in pick
     # Once it has signed in, the page says so, and Continue goes on (touchscreen_setup.js shows it).
-    assert '<div id="setupSignedIn" hidden>' in pick
+    assert '<div class="step-part" id="setupSignedIn" hidden>' in pick
     assert f'<a class="button" id="setupContinue" href="/device/{device_id}/setup">Continue</a>' in pick
     assert DRAWINGS_STYLESHEET in pick
 

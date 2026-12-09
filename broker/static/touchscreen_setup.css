@@ -72,6 +72,12 @@ body {
     gap: 24px;
 }
 
+/* A part of a step that the page swaps for another (touchscreen_step.html): its lines sit in the step's own centred
+   column, with the step's gaps, as if the part weren't there. */
+.step-part {
+    display: contents;
+}
+
 /* The one line a page says about itself. */
 .lead {
     margin: 0;
