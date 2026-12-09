@@ -69,7 +69,7 @@ from countdown_api.models import (
     TouchscreenConfig,
 )
 from cryptography.fernet import InvalidToken
-from flask import Blueprint, Response, current_app, jsonify, request
+from flask import Blueprint, Response, after_this_request, current_app, jsonify, request
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 from redis import RedisError
 from sqlalchemy import select
@@ -78,8 +78,9 @@ from sqlalchemy.exc import IntegrityError
 from broker.api_docs import ErrorBody, parsed_json, parsed_query, spec
 from broker.api_docs import Response as Answers
 from broker.auth import hash_secret, require_device_auth, require_device_or_owner, with_retry_after
-from broker.clients import nrk, spotify
+from broker.clients import nrk, spotify, telegram
 from broker.clients.tailscale import KEY_TTL_SECONDS, TailscaleClient, TailscaleError, TailscaleNotConfiguredError
+from broker.clients.telegram import TelegramError
 from broker.db import db
 from broker.models import DEVICE_TYPES, FRAME_FORMATS, Device, DeviceConfig, SpotifyToken
 from broker.routes.pages import _contract_errors, _publish_saved, _write_subscriptions_to_redis
@@ -109,6 +110,8 @@ if TYPE_CHECKING:
 
 bp = Blueprint("devices", __name__, url_prefix="/api/devices")
 
+# Where the admin approves a touchscreen that joined the tailnet with a key from here (issue_tailscale_key).
+TAILSCALE_MACHINES_URL = "https://login.tailscale.com/admin/machines"
 # ConfigResponse's members, by their tag, `type`.
 CONFIGS = {"epaper": EpaperConfig, "touchscreen": TouchscreenConfig}
 # What a touchscreen's own settings panel changes, and so what a PUT may: its look, when it sleeps, its clock, its
@@ -594,7 +597,8 @@ def issue_tailscale_key(device_id: str) -> ResponseReturnValue:
     paired yet or an e-paper screen, 503 when the server has no Tailscale OAuth client, and 502 when Tailscale won't
     make the key.
     """
-    if not soloist.is_paired_touchscreen(db.session.get_one(Device, device_id)):
+    device = db.session.get_one(Device, device_id)
+    if not soloist.is_paired_touchscreen(device):
         return jsonify(error="only a paired touchscreen gets a Tailscale auth key"), 409
     config = current_app.config
     try:
@@ -618,11 +622,46 @@ def issue_tailscale_key(device_id: str) -> ResponseReturnValue:
     # One made meanwhile, by a request at the same time: this key is the one that stays.
     _revoke_tailscale_key(client, live.remember(device_id, issued.id))
     current_app.logger.info("Made a Tailscale auth key for a touchscreen")
+    notice = _tailscale_join_notice(device, preauthorized=config["TAILSCALE_PREAUTHORIZED"])
+
+    @after_this_request
+    def tell_the_admin(response: Response) -> Response:
+        # Once the touchscreen has its answer, so it never waits on Telegram. On the answer that is sent, which is
+        # not the one returned here: the route's checks (broker/api_docs.py) make it anew.
+        response.call_on_close(notice)
+        return response
+
     return (
         TailscaleKey(key=issued.key, expires_in=KEY_TTL_SECONDS).model_dump(mode="json"),
         200,
         {"Cache-Control": "no-store"},
     )
+
+
+def _tailscale_join_notice(device: Device, *, preauthorized: bool) -> Callable[[], None]:
+    """Return what tells the admin a touchscreen is joining the tailnet, which sends no notice of its own.
+
+    A Telegram message with the touchscreen's name and where to approve it, sent when called (clients/telegram.py).
+    Nothing is sent while the bot is unset, and a failure is logged, not raised: the key is already handed over.
+    Everything it needs is read here, since it is called after the request is over.
+    """
+    config = current_app.config
+    token, chat_id = config["TELEGRAM_BOT_TOKEN"], config["TELEGRAM_ADMIN_CHAT_ID"]
+    session = current_app.extensions.get("telegram_session")
+    logger = current_app.logger
+    named = f"{device.device_name} ({device.device_id})" if device.device_name else device.device_id
+    then = "It is approved already." if preauthorized else f"Approve it to let it on: {TAILSCALE_MACHINES_URL}"
+    text = f"A touchscreen is joining the tailnet: {named}. {then}"
+
+    def send() -> None:
+        if not (token and chat_id):
+            return
+        try:
+            telegram.send_message(token, chat_id, text, session)
+        except TelegramError as error:
+            logger.warning("Telegram didn't tell the admin a touchscreen is joining the tailnet: %s", error)
+
+    return send
 
 
 def _revoke_tailscale_key(client: TailscaleClient, key_id: str | None) -> None:

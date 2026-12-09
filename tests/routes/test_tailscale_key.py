@@ -214,3 +214,92 @@ def test_each_touchscreen_has_a_key_of_its_own():
     assert keys.take("a") == "k3"
     assert keys.take("a") is None
     assert keys.take("b") == "k2"
+
+
+class FakeTelegram:
+    """Stands in for requests when the admin is told: records what is sent, or fails as `fail` says."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, object]] = []
+        self.fail: requests.RequestException | int | None = None
+
+    def request(self, method: str, url: str, **kwargs: object) -> _Answer:
+        assert method == "POST"
+        if isinstance(self.fail, requests.RequestException):
+            raise self.fail
+        self.sent.append((url, kwargs["json"]))
+        return _Answer(self.fail or 200, {"ok": self.fail is None})
+
+
+BOT_TOKEN = "123456:not-a-real-bot-token"
+
+
+@pytest.fixture
+def telegram(app):
+    """Give the server a Telegram bot and the admin's chat, with Telegram itself faked."""
+    fake = FakeTelegram()
+    app.config["TELEGRAM_BOT_TOKEN"] = BOT_TOKEN
+    app.config["TELEGRAM_ADMIN_CHAT_ID"] = "4242"
+    app.extensions["telegram_session"] = fake
+    return fake
+
+
+def test_the_admin_is_told_which_touchscreen_is_joining_and_where_to_approve_it(app, client, tailscale, telegram):
+    device_id = _paired(app, client)
+
+    response = client.post(URL, headers=_auth())
+    response.close()
+
+    ((url, message),) = telegram.sent
+    assert url == f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    assert message["chat_id"] == "4242"
+    assert device_id in message["text"]
+    assert "https://login.tailscale.com/admin/machines" in message["text"]
+    # The key is the touchscreen's alone.
+    assert response.get_json()["key"] not in message["text"]
+
+
+def test_the_admin_is_told_a_touchscreen_approved_beforehand_needs_nothing(app, client, tailscale, telegram):
+    app.config["TAILSCALE_PREAUTHORIZED"] = True
+    _paired(app, client)
+
+    client.post(URL, headers=_auth()).close()
+
+    assert "approved already" in telegram.sent[0][1]["text"]
+    assert "admin/machines" not in telegram.sent[0][1]["text"]
+
+
+def test_no_one_is_told_of_a_key_that_was_not_made(app, client, tailscale, telegram):
+    _registered(app, client)
+    client.post(URL, headers=_auth()).close()
+    tailscale.fail = 500
+
+    assert telegram.sent == []
+
+
+def test_a_server_with_no_bot_tells_no_one(app, client, tailscale):
+    fake = FakeTelegram()
+    app.extensions["telegram_session"] = fake
+    _paired(app, client)
+
+    response = client.post(URL, headers=_auth())
+    response.close()
+
+    assert response.status_code == 200
+    assert fake.sent == []
+
+
+@pytest.mark.parametrize("failure", [401, requests.ConnectionError(f"could not reach /bot{BOT_TOKEN}/sendMessage")])
+def test_a_message_that_cant_be_sent_changes_nothing_and_logs_no_token(
+    app, client, tailscale, telegram, caplog, failure
+):
+    _paired(app, client)
+    telegram.fail = failure
+
+    with caplog.at_level(logging.DEBUG):
+        response = client.post(URL, headers=_auth())
+        response.close()
+
+    assert response.status_code == 200
+    assert "didn't tell the admin" in caplog.text
+    assert BOT_TOKEN not in caplog.text

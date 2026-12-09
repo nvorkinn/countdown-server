@@ -126,7 +126,10 @@ A paired touchscreen joins the admin's tailnet by itself, so the admin can reach
   the key doesn't approve its device, so with device approval on in the tailnet the touchscreen waits there until the
   admin approves it. `Cache-Control: no-store`, and never answered to a web page (no CORS headers). `409` for a device
   that isn't a paired touchscreen (anyone can register a device, but pairing takes a login), `503` while the OAuth
-  client is unset, and `502` when Tailscale won't make the key.
+  client is unset, and `502` when Tailscale won't make the key. Tailscale sends no notice that a device waits for
+  approval, so once the key is handed over the broker tells the admin on Telegram which touchscreen is joining and
+  where to approve it (`TELEGRAM_BOT_TOKEN` and `TELEGRAM_ADMIN_CHAT_ID`; unset, no one is told). A message that
+  can't be sent is logged and changes nothing for the touchscreen.
 
 **Tablet clips.** A touchscreen records a voice or video clip (WebM, at most 60 s and 20 MB) and sends it to any other
 paired touchscreen on the server, which finds it in its inbox for 7 days (`broker/services/clips.py`). The clips go

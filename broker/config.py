@@ -80,6 +80,11 @@ def load(app: Flask) -> None:
         "true",
         "yes",
     }
+    # Telegram (clients/telegram.py): a bot that tells the admin when a touchscreen is handed a Tailscale auth key, so
+    # they know to approve it in the tailnet, which sends no notice of its own. The bot's token is a server secret,
+    # never sent to a device or logged; the chat is the admin's with the bot. Unset (the default), no one is told.
+    app.config["TELEGRAM_BOT_TOKEN"] = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    app.config["TELEGRAM_ADMIN_CHAT_ID"] = os.environ.get("TELEGRAM_ADMIN_CHAT_ID", "").strip()
 
     # Tablet clips (services/clips.py): countdown-server is a Matrix application service on this homeserver, acting
     # as each touchscreen's own Matrix user (@kiosk-<device id>). MATRIX_URL is the client API as the broker reaches
