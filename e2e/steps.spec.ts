@@ -79,14 +79,17 @@ test("the page says it is waiting for the touchscreen while the server can't be 
     touchscreen,
 }) => {
     await touchscreen.reach("presence");
+    await page.clock.install();
     await page.goto(touchscreen.setupUrl);
     const waiting = page.getByText("Waiting for the touchscreen. Check that it is switched on and online.");
     await expect(waiting).toBeHidden();
 
     await goOffline(page);
     await page.unroute("**/api/devices/setup?*");
+    // Its next question, two seconds on, is answered.
+    await page.clock.runFor(2_500);
 
-    await expect(waiting).toBeHidden({ timeout: 10_000 });
+    await expect(waiting).toBeHidden();
 });
 
 test("the whole setup, on the phone, from the touchscreen's code to the end", async ({ page, touchscreen }) => {

@@ -440,7 +440,7 @@ External APIs are mocked and Redis is fakeredis. The render queue's script tests
 `redis-server` when one is installed. `node --test tests/browser/*.test.cjs` tests the pages' JavaScript.
 
 **Browser tests.** `npm run test:e2e` opens the pages a touchscreen's setup sends its owner's phone through in a real
-browser, at three phone sizes (`e2e/`, with Playwright; CI runs them as the Tests workflow's `e2e` job). Playwright
+browser, at two phone sizes (`e2e/`, with Playwright; CI runs them as the Tests workflow's `e2e` job). Playwright
 starts the broker itself, on a fresh database with nothing outside reached (`scripts/e2e_server.py`), and each test
 plays its own touchscreen over the device API. `e2e/states.ts` lists every state of those pages, and each is checked
 for its layout (`e2e/layout.ts`: nothing off centre, overlapping, wider than the phone or showing while hidden) and

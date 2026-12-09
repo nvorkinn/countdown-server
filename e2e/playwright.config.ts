@@ -2,12 +2,12 @@ import { defineConfig } from "@playwright/test";
 
 const port = 5100;
 
-// The sizes the pages are tested at: a small old phone (the shortest and narrowest still about), a small current
-// one, and a common current one. Each is a project, so every test runs at every size.
+// The sizes the pages are tested at: a small old phone (the shortest and narrowest still about) and a common current
+// one. Each is a project. How a page is laid out and how it looks depend on the size, so those tests run at both;
+// what its scripts do and what axe finds in it don't, so the rest run at the common size only.
 const phones = [
-    { width: 320, height: 568 },
-    { width: 375, height: 667 },
-    { width: 390, height: 844 },
+    { width: 320, height: 568, testMatch: ["layout.spec.ts", "screenshots.spec.ts"] },
+    { width: 390, height: 844, testMatch: "*.spec.ts" },
 ];
 
 export default defineConfig({
@@ -34,9 +34,10 @@ export default defineConfig({
         launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"] },
         trace: "retain-on-failure",
     },
-    projects: phones.map(viewport => ({
-        name: `${viewport.width}x${viewport.height}`,
-        use: { viewport, isMobile: true, hasTouch: true },
+    projects: phones.map(({ width, height, testMatch }) => ({
+        name: `${width}x${height}`,
+        testMatch,
+        use: { viewport: { width, height }, isMobile: true, hasTouch: true },
     })),
     webServer: {
         // The broker on a fresh database with nothing outside reached (scripts/e2e_server.py).

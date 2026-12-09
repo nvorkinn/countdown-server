@@ -78,7 +78,7 @@ jobs:
           files: coverage.xml
           disable_search: true
 
-  # The pages a touchscreen's setup sends its owner's phone through, in a real browser at three phone sizes (e2e/):
+  # The pages a touchscreen's setup sends its owner's phone through, in a real browser at two phone sizes (e2e/):
   # Playwright starts the broker itself (scripts/e2e_server.py) and drives the Chrome preinstalled on the runner, so no
   # browser is downloaded. A failed run's report, with its traces and each screenshot that differs from its baseline, is
   # the e2e-report artifact, which also has every screenshot as that run drew it: scripts/accept_screenshots.sh makes

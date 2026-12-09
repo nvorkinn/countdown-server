@@ -54,12 +54,25 @@ const at =
         await page.goto(touchscreen.setupUrl);
     };
 
-/** Have the page's questions about the setup go unanswered until the page says it is waiting for the touchscreen. */
+// Long enough for three of the page's questions about the setup, two seconds apart, to go unanswered.
+const UNTIL_OFFLINE_MS = 7_000;
+
+/**
+ * Have the page's questions about the setup go unanswered until it says it is waiting for the touchscreen. The
+ * page's clock is the test's (`page.clock.install()` before the page opened), so the wait takes no time.
+ */
 export async function goOffline(page: Page): Promise<void> {
     await page.route("**/api/devices/setup?*", route => route.abort());
-    // Three answers in a row fail, two seconds apart.
-    await expect(page.locator("#setupOffline")).toBeVisible({ timeout: 10_000 });
+    await page.clock.runFor(UNTIL_OFFLINE_MS);
+    await expect(page.locator("#setupOffline")).toBeVisible();
 }
+
+/** Open the touchscreen's setup once it has got as far as `stage`, with the server no longer answering the page. */
+const offlineAt = (stage: Stage, options?: { speaker?: string }) => async (opening: Opening) => {
+    await opening.page.clock.install();
+    await at(stage, options)(opening);
+    await goOffline(opening.page);
+};
 
 /** Type a postcode or ZIP code at the location step and send it. */
 export async function typePostcode(page: Page, touchscreen: Touchscreen, postcode: string): Promise<void> {
@@ -122,10 +135,7 @@ export const STATES: State[] = [
     {
         name: "wait-offline",
         fits: true,
-        open: async opening => {
-            await at("spotify_wait")(opening);
-            await goOffline(opening.page);
-        },
+        open: offlineAt("spotify_wait"),
     },
     // On the shortest phone (320x568) Open Spotify is a scroll away whatever the font.
     { name: "pick-in-spotify", fits: SHORT_PHONE, open: at("soloist_sign_in", { speaker: SPEAKER }) },
@@ -133,10 +143,7 @@ export const STATES: State[] = [
     { name: "pick-in-spotify-long-name", fits: SHORT_PHONE, open: at("soloist_sign_in", { speaker: LONG_SPEAKER }) },
     {
         name: "pick-in-spotify-offline",
-        open: async opening => {
-            await at("soloist_sign_in", { speaker: SPEAKER })(opening);
-            await goOffline(opening.page);
-        },
+        open: offlineAt("soloist_sign_in", { speaker: SPEAKER }),
     },
     {
         name: "signed-in-to-spotify",
@@ -150,10 +157,7 @@ export const STATES: State[] = [
     { name: "bluetooth", open: at("presence") },
     {
         name: "bluetooth-offline",
-        open: async opening => {
-            await at("presence")(opening);
-            await goOffline(opening.page);
-        },
+        open: offlineAt("presence"),
     },
 
     // --- Spotify's answer (spotify_sign_in.html) ---
