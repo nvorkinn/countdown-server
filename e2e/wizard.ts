@@ -42,18 +42,15 @@ export class Touchscreen {
         readonly deviceId: string,
     ) {}
 
-    /**
-     * Register a new touchscreen and have it report on its setup, as one does as soon as it has registered. One that
-     * doesn't report (`reports: false`) is set up the older way, which the phone only waits through.
-     */
-    static async register(request: APIRequestContext, { reports = true } = {}): Promise<Touchscreen> {
+    /** Register a new touchscreen and have it report on its setup, as one does as soon as it has registered. */
+    static async register(request: APIRequestContext): Promise<Touchscreen> {
         const secret = `e2e-${randomUUID()}`;
         const response = await request.post("/api/devices/register", {
             data: { ...CONTRACT.registration, secret },
         });
         expect(response.status()).toBe(201);
         const touchscreen = new Touchscreen(request, secret, (await response.json()).device_id);
-        if (reports) await touchscreen.report(CONTRACT.setup_start);
+        await touchscreen.report(CONTRACT.setup_start);
         return touchscreen;
     }
 

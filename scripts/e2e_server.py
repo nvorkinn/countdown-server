@@ -54,8 +54,7 @@ NO_LIMIT = 1_000_000
 # The store contract's example of the location step, in Walworth (south London): the phone's position, the postcodes
 # nearest it and the postcode typed.
 WALWORTH = fixtures.load("locate.json")
-# A postcode with no stop near it (the Scilly Isles'), and one postcodes.io can't be asked about.
-NO_STOPS_POSTCODE = {"postcode": "TR21 0PR", "latitude": 49.9146, "longitude": -6.3153, "country": "England"}
+# A postcode postcodes.io can't be asked about.
 FAILING_POSTCODE = "EC1A 1BB"
 # The stops TfL has near Walworth, the bus stop on more routes than the page shows and one with a name too long for
 # its line.
@@ -139,13 +138,13 @@ def _postcodes_near(asked: PreparedRequest) -> Answer:
 
 
 def _postcode(asked: PreparedRequest) -> Answer:
-    """Answer for one postcode, as postcodes.io does: the two it knows here, a failure for one, a 404 for any other."""
+    """Answer for one postcode, as postcodes.io does: the one it knows here, a failure for one, a 404 for any other."""
     typed = unquote(str(asked.url).rsplit("/", 1)[1])
     if typed == FAILING_POSTCODE:
         return _json({"status": 503}, 503)
-    for known in (WALWORTH["postcode"], NO_STOPS_POSTCODE):
-        if typed == known["postcode"]:
-            return _json({"status": 200, "result": known | {"quality": 1}})
+    known = WALWORTH["postcode"]
+    if typed == known["postcode"]:
+        return _json({"status": 200, "result": known | {"quality": 1}})
     return _json({"status": 404, "error": "Postcode not found"}, 404)
 
 

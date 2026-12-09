@@ -10,8 +10,8 @@ import { expect, test } from "./wizard";
 test.skip(!process.env.CI && !process.env.E2E_SCREENSHOTS, "screenshots are compared on CI's browser only");
 
 for (const state of STATES) {
-    test(`${state.name} looks as it did`, async ({ page, context, request, touchscreen, baseURL }) => {
-        await openState(state, { page, context, request, touchscreen, baseURL: baseURL ?? "" });
+    test(`${state.name} looks as it did`, async ({ page, context, touchscreen, baseURL }) => {
+        await openState(state, { page, context, touchscreen, baseURL: baseURL ?? "" });
 
         // Motion is stopped at its start, and the caret hidden, so two screenshots of one state are the same.
         await expect(page).toHaveScreenshot(`${state.name}.png`, { fullPage: true });
