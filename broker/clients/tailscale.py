@@ -8,6 +8,9 @@ Endpoints, checked against Tailscale's OAuth clients page (kb/1215) and its Open
   {"capabilities": {"devices": {"create": {"reusable", "ephemeral", "preauthorized", "tags"}}}, "expirySeconds",
   "description"} -> 200 {"id", "key", ...}. The key is only ever in this answer. A description is at most 50 letters,
   digits, hyphens and spaces.
+- DELETE https://api.tailscale.com/api/v2/tailnet/-/keys/<id>, as Bearer -> 200. Revoking a key leaves a device that
+  joined with it on the tailnet (kb/1085), and Tailscale itself revokes a single-use key once it is used, so a key
+  that is already gone is no error here.
 
 The OAuth client needs the scope `auth_keys` and owns the tag: a key made by an OAuth client must carry tags, and only
 ones the client has. A tagged device's own key doesn't expire, so the touchscreen stays on the tailnet. A key that is
@@ -19,8 +22,10 @@ only to the touchscreen it was made for, and none is logged or put in an error m
 """
 
 import re
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 import requests
 
@@ -44,13 +49,25 @@ class TailscaleNotConfiguredError(TailscaleError):
     """TAILSCALE_OAUTH_CLIENT_ID, TAILSCALE_OAUTH_CLIENT_SECRET or TAILSCALE_KIOSK_TAG isn't set."""
 
 
+@dataclass(frozen=True)
+class IssuedKey:
+    """A key Tailscale made: its id, which is no secret and revokes it, and the key itself, which is one."""
+
+    id: str
+    key: str
+
+    def __repr__(self) -> str:
+        """Leave the key out, so it can't be logged by mistake."""
+        return f"IssuedKey(id={self.id!r})"
+
+
 def description_for(device_id: str) -> str:
     """Return the description of a device's key, which names it in Tailscale's list of keys."""
     return NOT_IN_A_DESCRIPTION.sub("-", f"kiosk {device_id}")[:MAX_DESCRIPTION]
 
 
 class TailscaleClient:
-    """The two calls a key takes."""
+    """The calls a key takes."""
 
     def __init__(
         self,
@@ -70,16 +87,10 @@ class TailscaleClient:
         self._tag = tag
         self._preauthorized = preauthorized
         self._session = session or requests.Session()
+        self._token: str | None = None
 
-    def create_key(self, device_id: str) -> str:
-        """Make a key that works once, for KEY_TTL_SECONDS, and return it."""
-        token = self._field(
-            "token",
-            self._request(
-                "POST", "/oauth/token", data={"client_id": self._client_id, "client_secret": self._client_secret}
-            ),
-            "access_token",
-        )
+    def create_key(self, device_id: str) -> IssuedKey:
+        """Make a key that works once, for KEY_TTL_SECONDS."""
         body = {
             "capabilities": {
                 "devices": {
@@ -94,7 +105,24 @@ class TailscaleClient:
             "expirySeconds": KEY_TTL_SECONDS,
             "description": description_for(device_id),
         }
-        return self._field("create key", self._request("POST", "/tailnet/-/keys", json=body, token=token), "key")
+        made = self._json("create key", self._request("POST", "/tailnet/-/keys", json=body, token=self._access_token()))
+        return IssuedKey(id=self._field("create key", made, "id"), key=self._field("create key", made, "key"))
+
+    def revoke_key(self, key_id: str) -> None:
+        """Revoke a key by its id, so it can't be used any more. One Tailscale no longer has is as good as revoked."""
+        path = f"/tailnet/-/keys/{quote(key_id, safe='')}"
+        response = self._request("DELETE", path, token=self._access_token())
+        if response.status_code not in (HTTPStatus.OK, HTTPStatus.NOT_FOUND):
+            msg = f"Tailscale revoke key: HTTP {response.status_code}"
+            raise TailscaleError(msg)
+
+    def _access_token(self) -> str:
+        """Return an access token, asked for once per client: it outlasts the request the client is made for."""
+        if self._token is None:
+            form = {"client_id": self._client_id, "client_secret": self._client_secret}
+            answer = self._json("token", self._request("POST", "/oauth/token", data=form))
+            self._token = self._field("token", answer, "access_token")
+        return self._token
 
     def _request(
         self,
@@ -118,8 +146,8 @@ class TailscaleClient:
             raise TailscaleError(msg) from None
 
     @staticmethod
-    def _field(what: str, response: requests.Response, name: str) -> str:
-        """Return the string `name` of a 200's JSON. An error names the status only: a body can quote a secret."""
+    def _json(what: str, response: requests.Response) -> dict[str, Any]:
+        """Return a 200's JSON object. An error names the status only: a body can quote a secret."""
         if response.status_code != HTTPStatus.OK:
             msg = f"Tailscale {what}: HTTP {response.status_code}"
             raise TailscaleError(msg)
@@ -127,7 +155,12 @@ class TailscaleClient:
             data = response.json()
         except ValueError:
             data = None
-        value = data.get(name) if isinstance(data, dict) else None
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _field(what: str, data: dict[str, Any], name: str) -> str:
+        """Return the string `name` of an answer."""
+        value = data.get(name)
         if not isinstance(value, str) or not value:
             msg = f"Tailscale {what}: no {name} in the answer"
             raise TailscaleError(msg)

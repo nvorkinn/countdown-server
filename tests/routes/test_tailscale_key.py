@@ -8,7 +8,7 @@ from countdown_api import fixtures
 from countdown_api.models import TailscaleKey
 
 from broker.clients.tailscale import API, KEY_TTL_SECONDS
-from broker.services.pair_throttle import TAILSCALE_KEYS_PER_HOUR
+from broker.services.tailscale_keys import LiveKeys
 from tests.routes.test_touchscreens import SECRET, _auth, _paired, _registered
 
 URL = "/api/devices/tailscale/key"
@@ -27,22 +27,36 @@ class _Answer:
 
 
 class FakeTailscale:
-    """Stands in for the client's requests.Session: a token, then a key, or what `fail` says."""
+    """Stands in for the client's requests.Session: a token, then keys made and revoked, or what `fail` says."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, dict]] = []
+        self.calls: list[tuple[str, str, dict]] = []
         self.fail: requests.RequestException | int | None = None
+        self.fail_revoking = False
+        self.live: list[str] = []
+        self._made = 0
 
     def request(self, method: str, url: str, **kwargs: object) -> _Answer:
-        assert method == "POST"
-        self.calls.append((url.removeprefix(API), kwargs))
-        if url.endswith("/oauth/token"):
+        path = url.removeprefix(API)
+        self.calls.append((method, path, kwargs))
+        if path == "/oauth/token":
             return _Answer(200, {"access_token": ACCESS_TOKEN})
+        if method == "DELETE":
+            if self.fail_revoking:
+                return _Answer(500, {"message": f"refused {ACCESS_TOKEN}"})
+            self.live.remove(path.removeprefix("/tailnet/-/keys/"))
+            return _Answer(200, None)
         if isinstance(self.fail, requests.RequestException):
             raise self.fail
         if self.fail is not None:
             return _Answer(self.fail, {"message": f"refused {ACCESS_TOKEN}"})
-        return _Answer(200, {"id": "k123", "key": KEY})
+        self._made += 1
+        self.live.append(f"k{self._made}")
+        return _Answer(200, {"id": f"k{self._made}", "key": f"{KEY}-{self._made}"})
+
+    def made(self) -> list[dict]:
+        """Return the bodies of the keys asked for."""
+        return [kwargs["json"] for method, path, kwargs in self.calls if (method, path) == ("POST", "/tailnet/-/keys")]
 
 
 @pytest.fixture
@@ -63,11 +77,10 @@ def test_a_paired_touchscreen_gets_a_key_that_is_never_kept(app, client, tailsca
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     answer = TailscaleKey.model_validate(response.get_json())
-    assert (answer.key, answer.expires_in) == (KEY, KEY_TTL_SECONDS)
-    path, asked = tailscale.calls[1]
-    assert path == "/tailnet/-/keys"
-    assert asked["json"]["description"] == f"kiosk {device_id}"
-    assert asked["json"]["capabilities"]["devices"]["create"] == {
+    assert (answer.key, answer.expires_in) == (f"{KEY}-1", KEY_TTL_SECONDS)
+    (asked,) = tailscale.made()
+    assert asked["description"] == f"kiosk {device_id}"
+    assert asked["capabilities"]["devices"]["create"] == {
         "reusable": False,
         "ephemeral": False,
         "preauthorized": False,
@@ -82,7 +95,7 @@ def test_the_server_can_be_set_to_approve_touchscreens_beforehand(app, client, t
 
     assert client.post(URL, headers=_auth()).status_code == 200
 
-    create = tailscale.calls[1][1]["json"]["capabilities"]["devices"]["create"]
+    create = tailscale.made()[0]["capabilities"]["devices"]["create"]
     assert (create["preauthorized"], create["tags"]) == (True, ["tag:screens"])
 
 
@@ -145,11 +158,59 @@ def test_the_key_is_not_logged(app, client, tailscale, caplog):
     assert KEY not in caplog.text
 
 
-def test_a_touchscreen_that_keeps_asking_is_told_to_wait(app, client, tailscale):
+def test_a_new_key_takes_the_place_of_the_touchscreens_last_one(app, client, tailscale):
     _paired(app, client)
 
-    answers = [client.post(URL, headers=_auth()) for _ in range(TAILSCALE_KEYS_PER_HOUR + 1)]
+    answers = [client.post(URL, headers=_auth()) for _ in range(8)]
 
-    assert [answer.status_code for answer in answers] == [200] * TAILSCALE_KEYS_PER_HOUR + [429]
-    assert int(answers[-1].headers["Retry-After"]) > 0
-    assert len(tailscale.calls) == 2 * TAILSCALE_KEYS_PER_HOUR
+    # However often it asks, it is answered, and one key is left that works.
+    assert [answer.status_code for answer in answers] == [200] * 8
+    assert tailscale.live == ["k8"]
+    assert answers[-1].get_json()["key"] == f"{KEY}-8"
+
+
+def test_a_key_that_ran_out_is_not_revoked(app, client, tailscale):
+    _paired(app, client)
+    now = [0.0]
+    app.extensions["tailscale_keys"] = LiveKeys(ttl=KEY_TTL_SECONDS, clock=lambda: now[0])
+
+    assert client.post(URL, headers=_auth()).status_code == 200
+    now[0] += KEY_TTL_SECONDS
+    assert client.post(URL, headers=_auth()).status_code == 200
+
+    assert [method for method, _, _ in tailscale.calls].count("DELETE") == 0
+
+
+def test_a_last_key_that_wont_be_revoked_does_not_stop_the_new_one(app, client, tailscale, caplog):
+    _paired(app, client)
+    assert client.post(URL, headers=_auth()).status_code == 200
+    tailscale.fail_revoking = True
+
+    with caplog.at_level(logging.WARNING):
+        response = client.post(URL, headers=_auth())
+
+    assert response.status_code == 200
+    assert "didn't revoke" in caplog.text
+    assert ACCESS_TOKEN not in caplog.text
+
+
+def test_a_key_tailscale_wont_make_leaves_the_touchscreen_with_none(app, client, tailscale):
+    _paired(app, client)
+    assert client.post(URL, headers=_auth()).status_code == 200
+    tailscale.fail = 500
+
+    assert client.post(URL, headers=_auth()).status_code == 502
+
+    assert tailscale.live == []
+
+
+def test_each_touchscreen_has_a_key_of_its_own():
+    keys = LiveKeys(ttl=600)
+
+    assert keys.remember("a", "k1") is None
+    assert keys.remember("b", "k2") is None
+    # A key made meanwhile for the same touchscreen is handed back, to be revoked.
+    assert keys.remember("a", "k3") == "k1"
+    assert keys.take("a") == "k3"
+    assert keys.take("a") is None
+    assert keys.take("b") == "k2"

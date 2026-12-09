@@ -105,6 +105,8 @@ if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
     from redis import Redis
 
+    from broker.services.tailscale_keys import LiveKeys
+
 bp = Blueprint("devices", __name__, url_prefix="/api/devices")
 
 # ConfigResponse's members, by their tag, `type`.
@@ -579,18 +581,18 @@ def soloist_key(device_id: str) -> ResponseReturnValue:
 
 @bp.post("/tailscale/key")
 @require_device_auth
-@spec.validate(
-    resp=Answers(HTTP_200=TailscaleKey, HTTP_409=ErrorBody, HTTP_429=ErrorBody, HTTP_502=ErrorBody, HTTP_503=ErrorBody)
-)
+@spec.validate(resp=Answers(HTTP_200=TailscaleKey, HTTP_409=ErrorBody, HTTP_502=ErrorBody, HTTP_503=ErrorBody))
 def issue_tailscale_key(device_id: str) -> ResponseReturnValue:
     """Answer a paired touchscreen a new Tailscale auth key to join the admin's tailnet with (TailscaleKey).
 
     Its root service passes the key to `tailscale up`, so the admin can reach it for maintenance wherever it lives.
     Only a touchscreen someone owns gets one: anyone can register a device, but pairing takes a login. The key works
     once, for ten minutes, and unless TAILSCALE_PREAUTHORIZED is set leaves the touchscreen waiting for the admin's
-    approval in the tailnet (clients/tailscale.py). Never cached (no-store), never logged, and never answered to a web
-    page (broker/cors.py). 409 for a device no one has paired yet or an e-paper screen, 503 when the server has no
-    Tailscale OAuth client, 429 when the touchscreen asks too often, and 502 when Tailscale won't make the key.
+    approval in the tailnet (clients/tailscale.py). A new key takes the place of the touchscreen's last one, which is
+    revoked first, so it has one key that works at most, however often it asks (services/tailscale_keys.py). Never
+    cached (no-store), never logged, and never answered to a web page (broker/cors.py). 409 for a device no one has
+    paired yet or an e-paper screen, 503 when the server has no Tailscale OAuth client, and 502 when Tailscale won't
+    make the key.
     """
     if not soloist.is_paired_touchscreen(db.session.get_one(Device, device_id)):
         return jsonify(error="only a paired touchscreen gets a Tailscale auth key"), 409
@@ -605,26 +607,32 @@ def issue_tailscale_key(device_id: str) -> ResponseReturnValue:
         )
     except TailscaleNotConfiguredError:
         return jsonify(error="this server makes no Tailscale auth keys"), 503
-    throttle = current_app.extensions["tailscale_key_throttle"]
-    retry_after = throttle.retry_after(device_id)
-    if retry_after is not None:
-        return with_retry_after(jsonify(error="too many Tailscale auth keys"), retry_after), 429
-    # The call that reaches the limit still goes through; it's the next one that's refused.
-    lockout = throttle.record(device_id)
-    if lockout is not None:
-        current_app.logger.warning("A touchscreen asked for too many Tailscale auth keys; refused for %ss", lockout)
+    live: LiveKeys = current_app.extensions["tailscale_keys"]
+    _revoke_tailscale_key(client, live.take(device_id))
     try:
-        key = client.create_key(device_id)
+        issued = client.create_key(device_id)
     except TailscaleError as error:
         # Its text is safe to log (clients/tailscale.py): a status or an error's type, never a secret.
         current_app.logger.warning("Tailscale didn't make a touchscreen's auth key: %s", error)
         return jsonify(error="Tailscale couldn't make the key"), 502
+    # One made meanwhile, by a request at the same time: this key is the one that stays.
+    _revoke_tailscale_key(client, live.remember(device_id, issued.id))
     current_app.logger.info("Made a Tailscale auth key for a touchscreen")
     return (
-        TailscaleKey(key=key, expires_in=KEY_TTL_SECONDS).model_dump(mode="json"),
+        TailscaleKey(key=issued.key, expires_in=KEY_TTL_SECONDS).model_dump(mode="json"),
         200,
         {"Cache-Control": "no-store"},
     )
+
+
+def _revoke_tailscale_key(client: TailscaleClient, key_id: str | None) -> None:
+    """Revoke a touchscreen's earlier key, if it has one. A failure is logged, not raised: the key runs out anyway."""
+    if key_id is None:
+        return
+    try:
+        client.revoke_key(key_id)
+    except TailscaleError as error:
+        current_app.logger.warning("Tailscale didn't revoke a touchscreen's earlier auth key: %s", error)
 
 
 @bp.post("/spotify/sign-ins")

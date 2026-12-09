@@ -43,7 +43,10 @@ def test_a_key_is_made_with_a_token_from_the_oauth_client():
     _token_answers()
     responses.post(KEYS_URL, json={"id": "k123", "key": KEY})
 
-    assert _client().create_key("the-max-mix-4") == KEY
+    issued = _client().create_key("the-max-mix-4")
+
+    assert (issued.id, issued.key) == ("k123", KEY)
+    assert KEY not in repr(issued)
 
     asked_token, asked_key = (call.request for call in responses.calls)
     assert dict(parse_qsl(_body(0))) == {"client_id": "client-id", "client_secret": CLIENT_SECRET}
@@ -63,7 +66,7 @@ def test_a_key_is_made_with_a_token_from_the_oauth_client():
 @responses.activate
 def test_a_key_approves_its_device_beforehand_only_when_told_to():
     _token_answers()
-    responses.post(KEYS_URL, json={"key": KEY})
+    responses.post(KEYS_URL, json={"id": "k123", "key": KEY})
 
     _client(preauthorized=True).create_key("abc")
 
@@ -107,7 +110,7 @@ def test_a_refused_key_names_its_status_and_no_secret():
 
 
 @responses.activate
-@pytest.mark.parametrize("answer", [{"id": "k123"}, {"key": ""}, {"key": 7}, ["key"]])
+@pytest.mark.parametrize("answer", [{"id": "k123"}, {"id": "k123", "key": ""}, {"id": "k123", "key": 7}])
 def test_an_answer_with_no_key_is_an_error(answer):
     _token_answers()
     responses.post(KEYS_URL, json=answer)
@@ -133,3 +136,46 @@ def test_an_unreachable_tailscale_names_the_errors_type_only():
 
     assert str(raised.value) == "Tailscale POST /oauth/token: ConnectionError"
     assert raised.value.__cause__ is None
+
+
+@responses.activate
+@pytest.mark.parametrize("answer", [{"key": KEY}, ["key"]])
+def test_an_answer_with_no_id_is_an_error(answer):
+    _token_answers()
+    responses.post(KEYS_URL, json=answer)
+
+    with pytest.raises(TailscaleError, match="no id in the answer"):
+        _client().create_key("abc")
+
+
+@responses.activate
+def test_a_key_is_revoked_by_its_id_with_the_token_asked_for_once():
+    _token_answers()
+    responses.delete(f"{KEYS_URL}/k%2F1", status=200)
+    responses.post(KEYS_URL, json={"id": "k2", "key": KEY})
+    client = _client()
+
+    client.revoke_key("k/1")
+    client.create_key("abc")
+
+    assert [call.request.method for call in responses.calls] == ["POST", "DELETE", "POST"]
+    assert responses.calls[1].request.headers["Authorization"] == f"Bearer {ACCESS_TOKEN}"
+
+
+@responses.activate
+def test_a_key_tailscale_no_longer_has_is_as_good_as_revoked():
+    _token_answers()
+    responses.delete(f"{KEYS_URL}/k1", status=404)
+
+    _client().revoke_key("k1")
+
+
+@responses.activate
+def test_a_key_that_wont_be_revoked_names_its_status():
+    _token_answers()
+    responses.delete(f"{KEYS_URL}/k1", json={"message": ACCESS_TOKEN}, status=500)
+
+    with pytest.raises(TailscaleError) as raised:
+        _client().revoke_key("k1")
+
+    assert str(raised.value) == "Tailscale revoke key: HTTP 500"

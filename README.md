@@ -121,11 +121,12 @@ A paired touchscreen joins the admin's tailnet by itself, so the admin can reach
 - **`POST /api/devices/tailscale/key`** answers a new Tailscale auth key (`TailscaleKey`), which the touchscreen's root
   service passes to `tailscale up`. The broker makes it with Tailscale's API and an OAuth client of the tailnet
   (`TAILSCALE_OAUTH_CLIENT_ID` and `TAILSCALE_OAUTH_CLIENT_SECRET`, with the scope `auth_keys` and the tag
-  `TAILSCALE_KIOSK_TAG`, `tag:kiosk` by default): one use, ten minutes, tagged. Unless `TAILSCALE_PREAUTHORIZED` is set
+  `TAILSCALE_KIOSK_TAG`, `tag:kiosk` by default): one use, ten minutes, tagged. A new key takes the place of the
+  touchscreen's last one, which is revoked first, so a touchscreen has one key that works at most. Unless `TAILSCALE_PREAUTHORIZED` is set
   the key doesn't approve its device, so with device approval on in the tailnet the touchscreen waits there until the
   admin approves it. `Cache-Control: no-store`, and never answered to a web page (no CORS headers). `409` for a device
   that isn't a paired touchscreen (anyone can register a device, but pairing takes a login), `503` while the OAuth
-  client is unset, `429` after five keys in an hour, and `502` when Tailscale won't make the key.
+  client is unset, and `502` when Tailscale won't make the key.
 
 **Tablet clips.** A touchscreen records a voice or video clip (WebM, at most 60 s and 20 MB) and sends it to any other
 paired touchscreen on the server, which finds it in its inbox for 7 days (`broker/services/clips.py`). The clips go

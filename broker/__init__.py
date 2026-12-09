@@ -12,6 +12,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from . import api_docs, cli, config, cors, log_format, request_log
 from . import db as db_module
 from .auth import current_username
+from .clients.tailscale import KEY_TTL_SECONDS
 from .routes import (
     account,
     admin,
@@ -37,10 +38,9 @@ from .services.pair_throttle import (
     MAX_REGISTRATION_LOCKOUT_SECONDS,
     REGISTRATIONS_PER_MINUTE,
     SIGNUPS_PER_MINUTE,
-    TAILSCALE_KEY_WINDOW_SECONDS,
-    TAILSCALE_KEYS_PER_HOUR,
     PairThrottle,
 )
+from .services.tailscale_keys import LiveKeys
 
 
 def create_app() -> Flask:
@@ -72,12 +72,8 @@ def create_app() -> Flask:
     app.extensions["register_throttle"] = PairThrottle(
         max_events=REGISTRATIONS_PER_MINUTE, max_lockout=MAX_REGISTRATION_LOCKOUT_SECONDS
     )
-    # Per device: a touchscreen that keeps asking for Tailscale auth keys waits an hour.
-    app.extensions["tailscale_key_throttle"] = PairThrottle(
-        max_events=TAILSCALE_KEYS_PER_HOUR,
-        window=TAILSCALE_KEY_WINDOW_SECONDS,
-        max_lockout=TAILSCALE_KEY_WINDOW_SECONDS,
-    )
+    # The Tailscale auth key each touchscreen was last handed, which its next one takes the place of.
+    app.extensions["tailscale_keys"] = LiveKeys(ttl=KEY_TTL_SECONDS)
 
     app.extensions["redis"] = redis.Redis.from_url(
         os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0"),
