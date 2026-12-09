@@ -37,6 +37,8 @@ from .services.pair_throttle import (
     MAX_REGISTRATION_LOCKOUT_SECONDS,
     REGISTRATIONS_PER_MINUTE,
     SIGNUPS_PER_MINUTE,
+    TAILSCALE_KEY_WINDOW_SECONDS,
+    TAILSCALE_KEYS_PER_HOUR,
     PairThrottle,
 )
 
@@ -69,6 +71,12 @@ def create_app() -> Flask:
     )
     app.extensions["register_throttle"] = PairThrottle(
         max_events=REGISTRATIONS_PER_MINUTE, max_lockout=MAX_REGISTRATION_LOCKOUT_SECONDS
+    )
+    # Per device: a touchscreen that keeps asking for Tailscale auth keys waits an hour.
+    app.extensions["tailscale_key_throttle"] = PairThrottle(
+        max_events=TAILSCALE_KEYS_PER_HOUR,
+        window=TAILSCALE_KEY_WINDOW_SECONDS,
+        max_lockout=TAILSCALE_KEY_WINDOW_SECONDS,
     )
 
     app.extensions["redis"] = redis.Redis.from_url(

@@ -65,6 +65,22 @@ def load(app: Flask) -> None:
     # Unset (the default) turns GET /api/status/devices off.
     app.config["STATUS_TOKEN"] = os.environ.get("STATUS_TOKEN", "")
 
+    # Tailscale (clients/tailscale.py): a paired touchscreen is handed an auth key to join the admin's tailnet with, so
+    # the admin can reach it wherever it lives. The keys are made with an OAuth client of that tailnet, with the scope
+    # `auth_keys` and the tag below (a server secret, never sent to a device or logged). Unset (the default), no keys
+    # are made and the route answers 503.
+    app.config["TAILSCALE_OAUTH_CLIENT_ID"] = os.environ.get("TAILSCALE_OAUTH_CLIENT_ID", "")
+    app.config["TAILSCALE_OAUTH_CLIENT_SECRET"] = os.environ.get("TAILSCALE_OAUTH_CLIENT_SECRET", "")
+    # The tag a touchscreen joins with, which the OAuth client owns and the tailnet's access rules name.
+    app.config["TAILSCALE_KIOSK_TAG"] = os.environ.get("TAILSCALE_KIOSK_TAG", "tag:kiosk").strip()
+    # Whether a key approves its touchscreen beforehand. Unset (the default) it doesn't: with device approval on in
+    # the tailnet, the touchscreen waits there until the admin approves it.
+    app.config["TAILSCALE_PREAUTHORIZED"] = os.environ.get("TAILSCALE_PREAUTHORIZED", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
     # Tablet clips (services/clips.py): countdown-server is a Matrix application service on this homeserver, acting
     # as each touchscreen's own Matrix user (@kiosk-<device id>). MATRIX_URL is the client API as the broker reaches
     # it, MATRIX_SERVER_NAME the users' domain. MATRIX_AS_TOKEN is the appservice's token (a server secret, never sent

@@ -1,0 +1,128 @@
+"""The Tailscale client: Tailscale's API mocked (responses)."""
+
+import json
+from urllib.parse import parse_qsl
+
+import pytest
+import requests
+import responses
+
+from broker.clients.tailscale import (
+    API,
+    KEY_TTL_SECONDS,
+    TailscaleClient,
+    TailscaleError,
+    TailscaleNotConfiguredError,
+    description_for,
+)
+
+CLIENT_SECRET = "tskey-client-not-a-real-secret"
+ACCESS_TOKEN = "tskey-api-not-a-real-token"
+KEY = "tskey-auth-not-a-real-key"
+TOKEN_URL = f"{API}/oauth/token"
+KEYS_URL = f"{API}/tailnet/-/keys"
+
+
+def _client(**kwargs) -> TailscaleClient:
+    return TailscaleClient("client-id", CLIENT_SECRET, "tag:kiosk", **kwargs)
+
+
+def _token_answers() -> None:
+    responses.post(TOKEN_URL, json={"access_token": ACCESS_TOKEN, "token_type": "Bearer", "expires_in": 3600})
+
+
+@responses.activate
+def test_a_key_is_made_with_a_token_from_the_oauth_client():
+    _token_answers()
+    responses.post(KEYS_URL, json={"id": "k123", "key": KEY})
+
+    assert _client().create_key("the-max-mix-4") == KEY
+
+    asked_token, asked_key = (call.request for call in responses.calls)
+    assert dict(parse_qsl(asked_token.body)) == {"client_id": "client-id", "client_secret": CLIENT_SECRET}
+    assert "Authorization" not in asked_token.headers
+    assert asked_key.headers["Authorization"] == f"Bearer {ACCESS_TOKEN}"
+    assert json.loads(asked_key.body) == {
+        "capabilities": {
+            "devices": {
+                "create": {"reusable": False, "ephemeral": False, "preauthorized": False, "tags": ["tag:kiosk"]}
+            }
+        },
+        "expirySeconds": KEY_TTL_SECONDS,
+        "description": "kiosk the-max-mix-4",
+    }
+
+
+@responses.activate
+def test_a_key_approves_its_device_beforehand_only_when_told_to():
+    _token_answers()
+    responses.post(KEYS_URL, json={"key": KEY})
+
+    _client(preauthorized=True).create_key("abc")
+
+    assert json.loads(responses.calls[1].request.body)["capabilities"]["devices"]["create"]["preauthorized"] is True
+
+
+def test_a_description_is_what_tailscale_takes():
+    assert description_for("the_max_mix-4") == "kiosk the-max-mix-4"
+    assert len(description_for("x" * 64)) == 50
+
+
+@pytest.mark.parametrize(
+    ("client_id", "secret", "tag"),
+    [("", CLIENT_SECRET, "tag:kiosk"), ("id", "", "tag:kiosk"), ("id", CLIENT_SECRET, "")],
+)
+def test_a_client_with_something_missing_is_not_configured(client_id, secret, tag):
+    with pytest.raises(TailscaleNotConfiguredError):
+        TailscaleClient(client_id, secret, tag)
+
+
+@responses.activate
+def test_a_refused_token_names_its_status_and_no_secret():
+    responses.post(TOKEN_URL, json={"message": f"bad secret {CLIENT_SECRET}"}, status=401)
+
+    with pytest.raises(TailscaleError) as raised:
+        _client().create_key("abc")
+
+    assert str(raised.value) == "Tailscale token: HTTP 401"
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_a_refused_key_names_its_status_and_no_secret():
+    _token_answers()
+    responses.post(KEYS_URL, json={"message": f"no, {ACCESS_TOKEN}"}, status=403)
+
+    with pytest.raises(TailscaleError) as raised:
+        _client().create_key("abc")
+
+    assert str(raised.value) == "Tailscale create key: HTTP 403"
+
+
+@responses.activate
+@pytest.mark.parametrize("answer", [{"id": "k123"}, {"key": ""}, {"key": 7}, ["key"]])
+def test_an_answer_with_no_key_is_an_error(answer):
+    _token_answers()
+    responses.post(KEYS_URL, json=answer)
+
+    with pytest.raises(TailscaleError, match="no key in the answer"):
+        _client().create_key("abc")
+
+
+@responses.activate
+def test_an_answer_that_is_not_json_is_an_error():
+    responses.post(TOKEN_URL, body="<html>")
+
+    with pytest.raises(TailscaleError, match="no access_token in the answer"):
+        _client().create_key("abc")
+
+
+@responses.activate
+def test_an_unreachable_tailscale_names_the_errors_type_only():
+    responses.post(TOKEN_URL, body=requests.ConnectionError(f"could not send {CLIENT_SECRET}"))
+
+    with pytest.raises(TailscaleError) as raised:
+        _client().create_key("abc")
+
+    assert str(raised.value) == "Tailscale POST /oauth/token: ConnectionError"
+    assert raised.value.__cause__ is None

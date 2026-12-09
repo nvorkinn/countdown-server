@@ -28,6 +28,10 @@ MAX_LOCKOUT_SECONDS = 60 * 60.0
 # /register's cap is lower: a screen that's locked out retries after Retry-After, and a screen
 # never waits more than ten minutes between tries.
 MAX_REGISTRATION_LOCKOUT_SECONDS = 10 * 60.0
+# A touchscreen's limit on Tailscale auth keys (counted per device, not per IP): it asks for one when it isn't logged
+# in, which is once, or once more after a failed try. Each key is a new one in the admin's tailnet.
+TAILSCALE_KEYS_PER_HOUR = 5
+TAILSCALE_KEY_WINDOW_SECONDS = 60 * 60.0
 
 
 @dataclass
