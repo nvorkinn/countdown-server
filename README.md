@@ -116,6 +116,18 @@ five are a `409` for a device that isn't a paired touchscreen. A touchscreen tha
 its keys. A key the touchscreen was already sent it still has: its person revokes it in their Spotify for Developers
 dashboard.
 
+A paired touchscreen joins the admin's tailnet by itself, so the admin can reach it for maintenance wherever it lives:
+
+- **`POST /api/devices/tailscale/key`** answers a new Tailscale auth key (`TailscaleKey`), which the touchscreen's root
+  service passes to `tailscale up`. The broker makes it with Tailscale's API and an OAuth client of the tailnet
+  (`TAILSCALE_OAUTH_CLIENT_ID` and `TAILSCALE_OAUTH_CLIENT_SECRET`, with the scope `auth_keys` and the tag
+  `TAILSCALE_KIOSK_TAG`, `tag:kiosk` by default): one use, ten minutes, tagged. A new key takes the place of the
+  touchscreen's last one, which is revoked first, so a touchscreen has one key that works at most. Unless `TAILSCALE_PREAUTHORIZED` is set
+  the key doesn't approve its device, so with device approval on in the tailnet the touchscreen waits there until the
+  admin approves it. `Cache-Control: no-store`, and never answered to a web page (no CORS headers). `409` for a device
+  that isn't a paired touchscreen (anyone can register a device, but pairing takes a login), `503` while the OAuth
+  client is unset, and `502` when Tailscale won't make the key.
+
 **Tablet clips.** A touchscreen records a voice or video clip (WebM, at most 60 s and 20 MB) and sends it to any other
 paired touchscreen on the server, which finds it in its inbox for 7 days (`broker/services/clips.py`). The clips go
 through Matrix: the broker is an application service on the homeserver (Continuwuity, `MATRIX_URL`), which acts as

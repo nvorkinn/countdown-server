@@ -26,10 +26,11 @@ PATHS = frozenset(
         "/api/postcodes/near",
     }
 )
-# The one device route no web page is answered, the app's included: it sends a person's Soloist API key, which
-# Spotify says never to put in a client-side app. The touchscreen's own service asks for it and hands it to Soloist.
+# The device routes no web page is answered, the app's included. One sends a person's Soloist API key, which Spotify
+# says never to put in a client-side app: the touchscreen's own service asks for it and hands it to Soloist. The other
+# sends a Tailscale auth key, which the touchscreen's root service asks for and passes to `tailscale up`.
 # With no CORS headers a browser fails the preflight, so the page's script never sees the answer.
-NOT_FOR_PAGES = frozenset({"/api/devices/soloist/key"})
+NOT_FOR_PAGES = frozenset({"/api/devices/soloist/key", "/api/devices/tailscale/key"})
 
 ALLOW_METHODS = "GET, POST, PUT, DELETE, OPTIONS"
 ALLOW_HEADERS = "Authorization, Content-Type, If-Match, If-None-Match"

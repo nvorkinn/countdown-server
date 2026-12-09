@@ -28,6 +28,9 @@ the account's link (GET /spotify/token); the refresh token and the app's secret 
 A touchscreen's people sign in to Spotify on their phones (POST /spotify/sign-ins, GET /spotify/sign-ins/<id>,
 services/spotify_sign_in.py): the touchscreen shows a code to scan and is handed Spotify's code once the phone is back.
 
+A paired touchscreen joins the admin's tailnet with an auth key made for it (POST /tailscale/key,
+clients/tailscale.py): the OAuth client the keys are made with stays here.
+
 A new touchscreen's setup runs on its own screen and its owner's phone in step (GET and PUT /setup,
 services/touchscreen_setup.py): both ask which step it is at, and the touchscreen reports what only it knows.
 
@@ -62,6 +65,7 @@ from countdown_api.models import (
     SpotifySignInRequest,
     SpotifySignInResult,
     StoredPodcasts,
+    TailscaleKey,
     TouchscreenConfig,
 )
 from cryptography.fernet import InvalidToken
@@ -75,6 +79,7 @@ from broker.api_docs import ErrorBody, parsed_json, parsed_query, spec
 from broker.api_docs import Response as Answers
 from broker.auth import hash_secret, require_device_auth, require_device_or_owner, with_retry_after
 from broker.clients import nrk, spotify
+from broker.clients.tailscale import KEY_TTL_SECONDS, TailscaleClient, TailscaleError, TailscaleNotConfiguredError
 from broker.db import db
 from broker.models import DEVICE_TYPES, FRAME_FORMATS, Device, DeviceConfig, SpotifyToken
 from broker.routes.pages import _contract_errors, _publish_saved, _write_subscriptions_to_redis
@@ -99,6 +104,8 @@ if TYPE_CHECKING:
 
     from flask.typing import ResponseReturnValue
     from redis import Redis
+
+    from broker.services.tailscale_keys import LiveKeys
 
 bp = Blueprint("devices", __name__, url_prefix="/api/devices")
 
@@ -570,6 +577,62 @@ def soloist_key(device_id: str) -> ResponseReturnValue:
         current_app.logger.warning("A saved Soloist API key won't decrypt; it has to be saved again")
         return jsonify(error="no Soloist API key saved for them"), 404
     return SoloistApiKey(api_key=key).model_dump(mode="json"), 200, {"Cache-Control": "no-store"}
+
+
+@bp.post("/tailscale/key")
+@require_device_auth
+@spec.validate(resp=Answers(HTTP_200=TailscaleKey, HTTP_409=ErrorBody, HTTP_502=ErrorBody, HTTP_503=ErrorBody))
+def issue_tailscale_key(device_id: str) -> ResponseReturnValue:
+    """Answer a paired touchscreen a new Tailscale auth key to join the admin's tailnet with (TailscaleKey).
+
+    Its root service passes the key to `tailscale up`, so the admin can reach it for maintenance wherever it lives.
+    Only a touchscreen someone owns gets one: anyone can register a device, but pairing takes a login. The key works
+    once, for ten minutes, and unless TAILSCALE_PREAUTHORIZED is set leaves the touchscreen waiting for the admin's
+    approval in the tailnet (clients/tailscale.py). A new key takes the place of the touchscreen's last one, which is
+    revoked first, so it has one key that works at most, however often it asks (services/tailscale_keys.py). Never
+    cached (no-store), never logged, and never answered to a web page (broker/cors.py). 409 for a device no one has
+    paired yet or an e-paper screen, 503 when the server has no Tailscale OAuth client, and 502 when Tailscale won't
+    make the key.
+    """
+    if not soloist.is_paired_touchscreen(db.session.get_one(Device, device_id)):
+        return jsonify(error="only a paired touchscreen gets a Tailscale auth key"), 409
+    config = current_app.config
+    try:
+        client = TailscaleClient(
+            config["TAILSCALE_OAUTH_CLIENT_ID"],
+            config["TAILSCALE_OAUTH_CLIENT_SECRET"],
+            config["TAILSCALE_KIOSK_TAG"],
+            preauthorized=config["TAILSCALE_PREAUTHORIZED"],
+            session=current_app.extensions.get("tailscale_session"),
+        )
+    except TailscaleNotConfiguredError:
+        return jsonify(error="this server makes no Tailscale auth keys"), 503
+    live: LiveKeys = current_app.extensions["tailscale_keys"]
+    _revoke_tailscale_key(client, live.take(device_id))
+    try:
+        issued = client.create_key(device_id)
+    except TailscaleError as error:
+        # Its text is safe to log (clients/tailscale.py): a status or an error's type, never a secret.
+        current_app.logger.warning("Tailscale didn't make a touchscreen's auth key: %s", error)
+        return jsonify(error="Tailscale couldn't make the key"), 502
+    # One made meanwhile, by a request at the same time: this key is the one that stays.
+    _revoke_tailscale_key(client, live.remember(device_id, issued.id))
+    current_app.logger.info("Made a Tailscale auth key for a touchscreen")
+    return (
+        TailscaleKey(key=issued.key, expires_in=KEY_TTL_SECONDS).model_dump(mode="json"),
+        200,
+        {"Cache-Control": "no-store"},
+    )
+
+
+def _revoke_tailscale_key(client: TailscaleClient, key_id: str | None) -> None:
+    """Revoke a touchscreen's earlier key, if it has one. A failure is logged, not raised: the key runs out anyway."""
+    if key_id is None:
+        return
+    try:
+        client.revoke_key(key_id)
+    except TailscaleError as error:
+        current_app.logger.warning("Tailscale didn't revoke a touchscreen's earlier auth key: %s", error)
 
 
 @bp.post("/spotify/sign-ins")
