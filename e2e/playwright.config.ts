@@ -20,6 +20,9 @@ export default defineConfig({
     // The HTML report holds a failed test's screenshots and trace: CI uploads it (.github/workflows/tests.yml).
     reporter: [["list"], ["html", { outputFolder: "playwright-report", open: "never" }]],
     outputDir: "test-results",
+    // One baseline for each state at each phone size, and none per OS: they are only compared on CI's browser
+    // (screenshots.spec.ts).
+    snapshotPathTemplate: "{testDir}/screenshots/{projectName}/{arg}{ext}",
     use: {
         baseURL: `http://127.0.0.1:${port}`,
         // The drawings' and spinners' motion says nothing a test reads, and the pages honour this.

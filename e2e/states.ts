@@ -314,6 +314,8 @@ export const STATES: State[] = [
         open: async ({ page, request }) => {
             const silent = await Touchscreen.register(request, { reports: false });
             await silent.pair();
+            // This page asks again every two seconds by loading itself afresh: time stands still, so it stays put.
+            await page.clock.install();
             await page.goto(silent.setupUrl);
             await expect(page.getByRole("status")).toHaveText("One moment…");
         },
