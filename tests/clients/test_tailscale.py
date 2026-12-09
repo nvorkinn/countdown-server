@@ -27,6 +27,13 @@ def _client(**kwargs) -> TailscaleClient:
     return TailscaleClient("client-id", CLIENT_SECRET, "tag:kiosk", **kwargs)
 
 
+def _body(index: int) -> str:
+    """Return the body of the call mocked at `index`, as text."""
+    body = responses.calls[index].request.body
+    assert isinstance(body, str | bytes)
+    return body.decode() if isinstance(body, bytes) else body
+
+
 def _token_answers() -> None:
     responses.post(TOKEN_URL, json={"access_token": ACCESS_TOKEN, "token_type": "Bearer", "expires_in": 3600})
 
@@ -39,10 +46,10 @@ def test_a_key_is_made_with_a_token_from_the_oauth_client():
     assert _client().create_key("the-max-mix-4") == KEY
 
     asked_token, asked_key = (call.request for call in responses.calls)
-    assert dict(parse_qsl(asked_token.body)) == {"client_id": "client-id", "client_secret": CLIENT_SECRET}
+    assert dict(parse_qsl(_body(0))) == {"client_id": "client-id", "client_secret": CLIENT_SECRET}
     assert "Authorization" not in asked_token.headers
     assert asked_key.headers["Authorization"] == f"Bearer {ACCESS_TOKEN}"
-    assert json.loads(asked_key.body) == {
+    assert json.loads(_body(1)) == {
         "capabilities": {
             "devices": {
                 "create": {"reusable": False, "ephemeral": False, "preauthorized": False, "tags": ["tag:kiosk"]}
@@ -60,7 +67,7 @@ def test_a_key_approves_its_device_beforehand_only_when_told_to():
 
     _client(preauthorized=True).create_key("abc")
 
-    assert json.loads(responses.calls[1].request.body)["capabilities"]["devices"]["create"]["preauthorized"] is True
+    assert json.loads(_body(1))["capabilities"]["devices"]["create"]["preauthorized"] is True
 
 
 def test_a_description_is_what_tailscale_takes():
