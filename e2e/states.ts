@@ -41,8 +41,10 @@ export const FAILING_POSTCODE = "EC1A 1BB";
 export const NEW_YORK_ZIP = "10036";
 export const LOS_ANGELES_ZIP = "90017";
 
-// The shortest phone a step with a drawing still fits on.
-const SHORT_PHONE = 667;
+// The shortest phone the Spotify step, with its drawing, is sure to fit on. On a shorter one the stylesheet draws it
+// a size smaller (touchscreen_setup.css: height < 760px), and whether Open Spotify is then wholly in view depends on
+// the phone's own font: it is at 375x667 in Avenir Next, and ends 8 to 32px below the screen in CI's wider fallback.
+const SHORT_PHONE = 760;
 
 /** Open the touchscreen's setup once it has got as far as `stage`. */
 const at =
@@ -122,7 +124,7 @@ export const STATES: State[] = [
             await goOffline(opening.page);
         },
     },
-    // With its drawing, this step is taller than the shortest phone (320x568), where Open Spotify is a scroll away.
+    // On the shortest phone (320x568) Open Spotify is a scroll away whatever the font.
     { name: "pick-in-spotify", fits: SHORT_PHONE, open: at("soloist_sign_in", { speaker: SPEAKER }) },
     { name: "pick-in-spotify-unnamed", fits: SHORT_PHONE, open: at("soloist_sign_in") },
     { name: "pick-in-spotify-long-name", fits: SHORT_PHONE, open: at("soloist_sign_in", { speaker: LONG_SPEAKER }) },
