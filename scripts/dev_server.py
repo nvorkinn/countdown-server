@@ -17,6 +17,7 @@ import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import fakeredis
 from cryptography.fernet import Fernet
@@ -30,6 +31,9 @@ from broker.models import Device
 from broker.routes.pages import _write_subscriptions_to_redis
 from broker.services import assignments, config_store, registration
 from broker.services.registration import Screen
+
+if TYPE_CHECKING:
+    from flask import Flask
 
 # The screens paired with the user, each with its name.
 SCREENS = (
@@ -46,14 +50,29 @@ def main() -> None:
     parser.add_argument("--user", default="dev", help="the signed-in user's id (Remote-Sub)")
     args = parser.parse_args()
 
+    app = make_app(args.port)
+    with app.app_context():
+        for device_id, name in _seed(args.user):
+            print(f"{name}: http://127.0.0.1:{args.port}/device/{device_id}")
+
+    app.wsgi_app = _signed_in(app.wsgi_app, args.user)
+    app.run(port=args.port)
+
+
+def make_app(port: int, environment: str = "dev") -> Flask:
+    """Return the broker on a fresh database in a temporary folder, with an in-memory Redis and stand-in settings.
+
+    `environment` is what its pages' banner says ("prod" for none). The browser tests' server starts from this too
+    (scripts/e2e_server.py).
+    """
     folder = Path(tempfile.mkdtemp(prefix="countdown-dev-"))
     for name, value in {
         "FLASK_SECRET_KEY": "dev",
         "SPOTIFY_CLIENT_ID": "dev",
         "SPOTIFY_CLIENT_SECRET": "dev",
-        "SPOTIFY_REDIRECT_URI": f"http://127.0.0.1:{args.port}/auth/spotify/callback",
+        "SPOTIFY_REDIRECT_URI": f"http://127.0.0.1:{port}/auth/spotify/callback",
         "CREDENTIAL_ENCRYPTION_KEY": Fernet.generate_key().decode(),
-        "ENVIRONMENT": "dev",
+        "ENVIRONMENT": environment,
     }.items():
         os.environ.setdefault(name, value)
     os.environ["BROKER_DB_PATH"] = str(folder / "broker.db")
@@ -62,12 +81,7 @@ def main() -> None:
     server = fakeredis.FakeServer()
     app.extensions["redis"] = fakeredis.FakeRedis(server=server, decode_responses=True)
     app.extensions["redis_bytes"] = fakeredis.FakeRedis(server=server)
-    with app.app_context():
-        for device_id, name in _seed(args.user):
-            print(f"{name}: http://127.0.0.1:{args.port}/device/{device_id}")
-
-    app.wsgi_app = _signed_in(app.wsgi_app, args.user)
-    app.run(port=args.port)
+    return app
 
 
 def _seed(user: str) -> list[tuple[str, str]]:
