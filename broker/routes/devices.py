@@ -635,7 +635,8 @@ def _revoke_tailscale_key(client: TailscaleClient, key_id: str | None) -> None:
 def create_spotify_sign_in(device_id: str) -> ResponseReturnValue:
     """Answer a touchscreen a Spotify sign-in to show as a code to scan (SpotifySignIn).
 
-    It sends its client id, PKCE challenge and scopes (SpotifySignInRequest), and keeps the verifier. The answer's
+    It sends its client id, PKCE challenge and scopes, and whether someone new is signing in (SpotifySignInRequest),
+    and keeps the verifier. The answer's
     redirect_uri is the settings site's callback, which it sends again when it exchanges Spotify's code. 400 for a
     request that isn't one, and 409 for an e-paper screen.
     """
@@ -644,7 +645,9 @@ def create_spotify_sign_in(device_id: str) -> ResponseReturnValue:
         return jsonify(error="only a touchscreen signs in to Spotify"), 409
     asked = parsed_json(SpotifySignInRequest)
     redirect_uri = spotify_sign_in.callback_uri()
-    started = spotify_sign_in.start(device, asked.client_id, asked.code_challenge, asked.scope, redirect_uri)
+    started = spotify_sign_in.start(
+        device, asked.client_id, asked.code_challenge, asked.scope, redirect_uri, someone_new=asked.someone_new
+    )
     answer = SpotifySignIn(
         id=started.id, redirect_uri=redirect_uri, expires_in=int(spotify_sign_in.TTL.total_seconds())
     )

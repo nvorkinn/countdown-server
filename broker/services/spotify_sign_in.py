@@ -4,7 +4,9 @@
    its Spotify app's client id and its scopes (start), and shows the settings site's /spotify/sign-in for it as a
    code to scan.
 2. The phone opens that, and is sent on to Spotify (authorize_url), with the sign-in's id as the state and the
-   settings site's callback as the redirect address.
+   settings site's callback as the redirect address. For someone new to the touchscreen it goes by way of Spotify's
+   sign-out: Spotify lets an account that has approved the app before straight through, so a phone whose browser is
+   still signed in as someone already on the touchscreen would otherwise sign them in again in the new person's place.
 3. Spotify sends the phone back to the callback, which keeps Spotify's code or error (finish).
 4. The touchscreen asks for it (take), once, and exchanges the code at Spotify with its own verifier.
 
@@ -34,6 +36,8 @@ TTL = timedelta(minutes=10)
 ID_BYTES = 16
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
+# Signs the browser out of Spotify and sends it on to `continue`, which may be another of accounts.spotify.com's pages.
+LOGOUT_URL = "https://accounts.spotify.com/logout"
 # The longest code or error kept from Spotify: far more than either is, and short enough to turn away junk.
 MAX_ANSWER = 2048
 
@@ -55,7 +59,15 @@ def callback_uri() -> str:
     return url_for("spotify_sign_in_page.callback", _external=True)
 
 
-def start(device: Device, client_id: str, code_challenge: str, scope: str, redirect_uri: str) -> SpotifySignIn:
+def start(  # noqa: PLR0913 -- what the touchscreen asked for, each kept as it is
+    device: Device,
+    client_id: str,
+    code_challenge: str,
+    scope: str,
+    redirect_uri: str,
+    *,
+    someone_new: bool = False,
+) -> SpotifySignIn:
     """Make and commit a sign-in for the touchscreen. Also clears every device's lapsed ones."""
     now = datetime.now(UTC)
     db.session.execute(delete(SpotifySignIn).where(SpotifySignIn.expires_at < now))
@@ -66,6 +78,7 @@ def start(device: Device, client_id: str, code_challenge: str, scope: str, redir
         code_challenge=code_challenge,
         scope=scope,
         redirect_uri=redirect_uri,
+        someone_new=someone_new,
         expires_at=now + TTL,
     )
     db.session.add(sign_in)
@@ -84,7 +97,7 @@ def open_sign_in(sign_in_id: str) -> SpotifySignIn | None:
 
 
 def authorize_url(sign_in: SpotifySignIn) -> str:
-    """Spotify's sign-in page for the sign-in, as the touchscreen asked for it."""
+    """Spotify's sign-in page for the sign-in, as the touchscreen asked for it; by way of its sign-out if new."""
     query = {
         "response_type": "code",
         "client_id": sign_in.client_id,
@@ -94,7 +107,8 @@ def authorize_url(sign_in: SpotifySignIn) -> str:
         "code_challenge": sign_in.code_challenge,
         "scope": sign_in.scope,
     }
-    return f"{AUTHORIZE_URL}?{urlencode(query)}"
+    authorize = f"{AUTHORIZE_URL}?{urlencode(query)}"
+    return f"{LOGOUT_URL}?{urlencode({'continue': authorize})}" if sign_in.someone_new else authorize
 
 
 def finish(state: str, code: str, error: str) -> str | None:

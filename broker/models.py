@@ -640,6 +640,8 @@ class SpotifySignIn(Model):
     code_challenge: Mapped[str] = mapped_column(String)
     scope: Mapped[str] = mapped_column(String)
     redirect_uri: Mapped[str] = mapped_column(String)
+    # Someone new to the touchscreen: the phone is signed out of Spotify on its way there, so Spotify asks who.
+    someone_new: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
     # Spotify's answer, once the phone is back: its code, or its error.
     code: Mapped[str | None] = mapped_column(String)
