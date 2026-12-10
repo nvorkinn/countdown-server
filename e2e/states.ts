@@ -1,7 +1,7 @@
 // Every state of the broker's own pages in a touchscreen's setup on its owner's phone (the pairing page, the wait for
 // its phone wizard, Spotify's answer, the Soloist key's page and the end), and how a test gets a page there. The
 // wizard's own pages are the-max-mix's, and tested there.
-// The layout, accessibility and screenshot tests each run over all of them, so a new state is one entry here.
+// The layout and accessibility tests each run over all of them, so a new state is one entry here.
 import { randomUUID } from "node:crypto";
 import type { BrowserContext, Page } from "@playwright/test";
 import { CONTRACT, expect, type Touchscreen } from "./wizard";
