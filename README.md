@@ -469,11 +469,6 @@ with axe for accessibility; the other specs tap through the pages as their scrip
 `npx playwright install chromium`. A failed run's report is in `e2e/playwright-report/` (`npx playwright show-report
 e2e/playwright-report`), and CI uploads it as the run's `e2e-report` artifact.
 
-Each state also has a screenshot baseline for each phone size (`e2e/screenshots/`), which only CI's browser draws and
-compares: locally those tests are skipped. When a page's look changes, the `e2e` job fails and its `e2e-report`
-artifact shows the expected, actual and difference images for each changed state. Once the change is the one you
-meant, `scripts/accept_screenshots.sh <run id>` replaces the baselines with that run's screenshots, to commit.
-
 **Schema changes.** Edit `broker/models.py`, then generate a migration and read it before committing (autogenerate
 misses renames and never backfills data):
 

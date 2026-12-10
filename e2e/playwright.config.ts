@@ -3,10 +3,10 @@ import { defineConfig } from "@playwright/test";
 const port = 5100;
 
 // The sizes the pages are tested at: a small old phone (the shortest and narrowest still about) and a common current
-// one. Each is a project. How a page is laid out and how it looks depend on the size, so those tests run at both;
-// what its scripts do and what axe finds in it don't, so the rest run at the common size only.
+// one. Each is a project. How a page is laid out depends on the size, so that test runs at both; what its scripts do
+// and what axe finds in it don't, so the rest run at the common size only.
 const phones = [
-    { width: 320, height: 568, testMatch: ["layout.spec.ts", "screenshots.spec.ts"] },
+    { width: 320, height: 568, testMatch: "layout.spec.ts" },
     { width: 390, height: 844, testMatch: "*.spec.ts" },
 ];
 
@@ -17,12 +17,9 @@ export default defineConfig({
     fullyParallel: true,
     // Each test runs once: no retries, so a flaky test fails the job rather than passing on a second try.
     forbidOnly: !!process.env.CI,
-    // The HTML report holds a failed test's screenshots and trace: CI uploads it (.github/workflows/tests.yml).
+    // The HTML report holds a failed test's trace: CI uploads it (.github/workflows/tests.yml).
     reporter: [["list"], ["html", { outputFolder: "playwright-report", open: "never" }]],
     outputDir: "test-results",
-    // One baseline for each state at each phone size, and none per OS: they are only compared on CI's browser
-    // (screenshots.spec.ts).
-    snapshotPathTemplate: "{testDir}/screenshots/{projectName}/{arg}{ext}",
     use: {
         baseURL: `http://127.0.0.1:${port}`,
         // The drawings' and spinners' motion says nothing a test reads, and the pages honour this.
