@@ -1,8 +1,8 @@
 """Test a touchscreen's setup that it and its owner's phone both follow: GET and PUT /api/devices/setup and the phone.
 
 A touchscreen takes part by reporting (PUT), first as soon as it has registered, with its first Spotify sign-in's
-challenge. From then on the broker works out the step, both ask for it, and the phone's /device/<id>/setup goes
-wherever the step says. A touchscreen that never reports is set up as before (test_touchscreen_setup.py).
+challenge. From then on the broker works out the step, both ask for it, and the phone's wizard acts on it through
+its API (/device/<id>/setup/api/..., test_touchscreen_setup_api.py has the location step's).
 """
 
 from datetime import UTC, datetime, timedelta
@@ -14,15 +14,13 @@ from broker.db import db
 from broker.models import Device, SoloistKey, SpotifySignIn, TouchscreenSetup
 from broker.services import pairing, touchscreen_setup
 from tests.conftest import USER
-from tests.routes.test_touchscreen_soloist import CODES_URL, PAGE_URL, PERSON, _paste
+from tests.routes.test_touchscreen_soloist import CODES_URL, KEY, KEY_URL, PERSON, _paste
 from tests.routes.test_touchscreen_spotify_sign_in import CALLBACK_URL, CODE, SIGN_INS_URL
 from tests.routes.test_touchscreens import TOUCHSCREEN, _auth, _registered
 
 SETUP_URL = "/api/devices/setup"
 START = TOUCHSCREEN["setup_start"]
 DEVICE_NAME = TOUCHSCREEN["setup_soloist_report"]["soloist_device"]
-# The stylesheet of the touchscreen's drawings, which only the Spotify and Bluetooth steps show.
-DRAWINGS_STYLESHEET = "/static/vendor/the-max-mix/phone_drawings.css"
 
 
 def _report(client, body):
@@ -56,13 +54,25 @@ def _phone(client, device_id):
     return client.get(f"/device/{device_id}/setup")
 
 
+def _api(client, device_id, path, body=None):
+    """Call the phone wizard's API as its page does: JSON, from the site's own page."""
+    return client.post(
+        f"/device/{device_id}/setup/api/{path}", json=body or {}, headers={"Sec-Fetch-Site": "same-origin"}
+    )
+
+
 def _to_spotify(client, device_id):
-    """Send the phone to its setup page at the Spotify step; return the id of the sign-in it is sent on to."""
-    response = _phone(client, device_id)
-    assert response.status_code == 302
+    """Have the phone's wizard ask where to sign in at the Spotify step; return the id of the sign-in it is sent to."""
+    response = _api(client, device_id, "spotify")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
     prefix = "/spotify/sign-in?id="
-    assert response.headers["Location"].startswith(prefix)
-    return response.headers["Location"].removeprefix(prefix)
+    assert response.get_json()["url"].startswith(prefix)
+    return response.get_json()["url"].removeprefix(prefix)
+
+
+def _skip(client, device_id):
+    return _api(client, device_id, "location/skip")
 
 
 def _signed_in(client, anonymous_client, device_id):
@@ -187,97 +197,44 @@ def test_the_whole_setup_runs_in_step_from_pairing_to_done(app, client, anonymou
     # Back from Spotify the phone waits, on the same step, while the touchscreen takes the code.
     back = anonymous_client.get(CALLBACK_URL, query_string={"state": sign_in, "code": CODE})
     assert back.headers["Location"] == f"/device/{device_id}/setup"
-    waiting = _phone(client, device_id)
-    assert waiting.status_code == 200
-    assert waiting.headers["Cache-Control"] == "no-store"
-    html = waiting.get_data(as_text=True)
-    assert 'data-step="spotify"' in html
-    assert 'data-reload-after-s="62"' in html
-    assert f'data-status-url="{SETUP_URL}?device_id={device_id}"' in html
-    assert "touchscreen_setup.js" in html
+    waiting = _api(client, device_id, "spotify")
+    assert (waiting.status_code, waiting.get_json()) == (200, {"url": None})
     # The touchscreen is still told which sign-in, to take its code.
     assert _status(client).spotify_sign_in.id == sign_in
     assert client.get(f"{SIGN_INS_URL}/{sign_in}", headers=_auth()).get_json() == {"status": "done", "code": CODE}
     assert _status(client) == SetupStatus(step="spotify")
 
-    # The touchscreen asks for its person's key code, which says they are signed in: the phone goes to paste the key.
-    code = client.post(CODES_URL, json={"person": PERSON}, headers=_auth()).get_json()["code"]
+    # The touchscreen asks for its person's key code, which says they are signed in: the phone pastes the key, which
+    # is saved against that code without the phone ever seeing it.
+    client.post(CODES_URL, json={"person": PERSON}, headers=_auth())
     assert _status(client).step == "soloist_key"
-    assert _phone(client, device_id).headers["Location"] == f"{PAGE_URL}?code={code}"
-    assert _paste(anonymous_client, code).headers["Location"] == f"/device/{device_id}/setup"
+    assert _api(client, device_id, "spotify").status_code == 409
+    assert _api(client, device_id, "soloist-key", {"api_key": ""}).status_code == 422
+    assert _api(client, device_id, "soloist-key", {"api_key": f" {KEY}\n"}).status_code == 204
+    assert client.get(KEY_URL, query_string={"person": PERSON}, headers=_auth()).get_json()["api_key"] == KEY
 
     # Its Soloist signs in when they pick it in Spotify, by the name the touchscreen reported.
     assert _report(client, {"soloist_device": DEVICE_NAME}).step == "soloist_sign_in"
-    pick = _phone(client, device_id).get_data(as_text=True)
-    assert 'data-step="soloist_sign_in"' in pick
-    assert f"select <b>{DEVICE_NAME}</b> as the speaker" in pick
-    assert '<a class="button" href="https://open.spotify.com/">Open Spotify</a>' in pick
-    assert "data-reload-after-s" not in pick
+    assert _status(client).soloist_device == DEVICE_NAME
 
-    # Then where it is, which the owner may leave for later.
+    # Then where it is, which the owner may leave for later (test_touchscreen_setup_api.py has the rest).
     located = _report(client, TOUCHSCREEN["setup_soloist_report"])
     assert located == SetupStatus.model_validate(TOUCHSCREEN["setup_location"])
-    # That step has pages of its own (test_touchscreen_setup_location.py).
-    assert _phone(client, device_id).headers["Location"] == f"/device/{device_id}/setup/location"
-    skipped = client.post(f"/device/{device_id}/setup/location/skip")
-    assert skipped.status_code == 303
-    assert skipped.headers["Location"] == f"/device/{device_id}/setup"
+    assert _skip(client, device_id).status_code == 204
 
-    # Then Bluetooth, which the touchscreen does, and the phone says the same.
+    # Then Bluetooth, which the touchscreen does.
     assert _status(client).step == "presence"
-    bluetooth = _phone(client, device_id).get_data(as_text=True)
-    assert 'data-step="presence"' in bluetooth
-    assert "Bluetooth" in bluetooth
 
     done = _report(client, TOUCHSCREEN["setup_finish"])
     assert done == SetupStatus.model_validate(TOUCHSCREEN["setup_done"])
     assert _phone(client, device_id).headers["Location"] == "/pair/done"
 
 
-def test_the_spotify_and_bluetooth_steps_show_the_touchscreens_drawings(app, client, anonymous_client):
-    device_id = _following(app, client)
-    _key_saved(client, anonymous_client, device_id)
-
-    # Picking it in Spotify (the-max-mix's PickInSpotify), under the name the touchscreen reported.
-    assert _report(client, {"soloist_device": DEVICE_NAME}).step == "soloist_sign_in"
-    pick = _phone(client, device_id).get_data(as_text=True)
-    assert '<div class="spotify-pick" aria-hidden="true">' in pick
-    assert f"<span>{DEVICE_NAME}</span>" in pick
-    # The name, for the page to tell a name reported later from the one it shows.
-    assert f'data-device="{DEVICE_NAME}"' in pick
-    # Once it has signed in, the page says so, and Continue goes on (touchscreen_setup.js shows it).
-    assert '<div class="step-part" id="setupSignedIn" hidden>' in pick
-    assert f'<a class="button" id="setupContinue" href="/device/{device_id}/setup">Continue</a>' in pick
-    assert DRAWINGS_STYLESHEET in pick
-
-    # Opening Bluetooth on the phone (OpenBluetooth).
-    _report(client, {"soloist_signed_in": True})
-    client.post(f"/device/{device_id}/setup/location/skip")
-    assert _status(client).step == "presence"
-    bluetooth = _phone(client, device_id).get_data(as_text=True)
-    assert '<div class="wifi-share phone-bluetooth" aria-hidden="true">' in bluetooth
-    assert DRAWINGS_STYLESHEET in bluetooth
-
-
-def test_before_the_touchscreen_reports_its_name_the_spotify_step_says_the_touchscreen(app, client, anonymous_client):
-    device_id = _following(app, client)
-    _key_saved(client, anonymous_client, device_id)
-    assert _status(client).step == "soloist_sign_in"
-
-    pick = _phone(client, device_id).get_data(as_text=True)
-
-    # Named by touchscreen_setup.js as soon as it does.
-    assert "pick the touchscreen in the device list" in pick
-    assert 'id="setupPickNote"' in pick
-    assert "<span>the touchscreen</span>" in pick
-    assert "data-device" not in pick
-
-
 def test_every_step_shows_until_the_touchscreen_says_it_has_finished(app, client, anonymous_client):
     device_id = _following(app, client)
     _key_saved(client, anonymous_client, device_id)
     _report(client, {"soloist_signed_in": True})
-    client.post(f"/device/{device_id}/setup/location/skip")
+    _skip(client, device_id)
 
     # Its phone paired is the last step, so the setup is done with it, and stays done.
     assert _report(client, {"phone_paired": True}).step == "done"
@@ -303,11 +260,11 @@ def test_finishing_ends_the_setup_wherever_it_was(app, client):
 
 def test_skipping_the_location_twice_changes_nothing(app, client):
     device_id = _following(app, client)
-    client.post(f"/device/{device_id}/setup/location/skip")
+    _skip(client, device_id)
     with app.app_context():
         first = db.session.get_one(TouchscreenSetup, device_id).location_done_at
 
-    client.post(f"/device/{device_id}/setup/location/skip")
+    _skip(client, device_id)
 
     with app.app_context():
         assert db.session.get_one(TouchscreenSetup, device_id).location_done_at == first
@@ -318,8 +275,8 @@ def test_only_its_owner_skips_a_screens_location(app, client, anonymous_client):
     someone = app.test_client()
     someone.environ_base["HTTP_REMOTE_SUB"] = f"not-{USER}"
 
-    assert someone.post(f"/device/{device_id}/setup/location/skip").status_code == 404
-    assert anonymous_client.post(f"/device/{device_id}/setup/location/skip").status_code == 401
+    assert _skip(someone, device_id).status_code == 404
+    assert _skip(anonymous_client, device_id).status_code == 401
     with app.app_context():
         assert db.session.get_one(TouchscreenSetup, device_id).location_done_at is None
 
@@ -330,10 +287,9 @@ def test_only_its_owner_skips_a_screens_location(app, client, anonymous_client):
 def test_the_phone_waits_while_the_touchscreen_has_reported_no_challenge(app, client):
     device_id = _following(app, client, start={})
 
-    page = _phone(client, device_id)
+    waiting = _api(client, device_id, "spotify")
 
-    assert page.status_code == 200
-    assert 'data-step="spotify"' in page.get_data(as_text=True)
+    assert (waiting.status_code, waiting.get_json()) == (200, {"url": None})
     assert _status(client) == SetupStatus(step="spotify")
     # Once it has, the phone goes on.
     _report(client, START)
@@ -357,7 +313,7 @@ def test_a_sign_in_that_lapses_is_made_again(app, client):
 def test_the_phone_signs_in_again_if_the_touchscreen_never_catches_up(app, client, anonymous_client):
     device_id = _following(app, client)
     first = _signed_in(client, anonymous_client, device_id)
-    assert _phone(client, device_id).status_code == 200
+    assert _api(client, device_id, "spotify").get_json() == {"url": None}
     with app.app_context():
         setup = db.session.get_one(TouchscreenSetup, device_id)
         setup.spotify_answered_at = datetime.now(UTC) - touchscreen_setup.ANSWER_WAIT - timedelta(seconds=1)
@@ -415,7 +371,7 @@ def test_a_touchscreen_that_changes_hands_starts_its_setup_over(app, client, ano
     device_id = _following(app, client)
     _key_saved(client, anonymous_client, device_id)
     _report(client, {"soloist_signed_in": True, "phone_paired": True, "finished": True})
-    client.post(f"/device/{device_id}/setup/location/skip")
+    _skip(client, device_id)
 
     with app.app_context():
         device = db.session.get_one(Device, device_id)
@@ -448,3 +404,50 @@ def test_forgetting_a_touchscreen_takes_its_setup_with_it(app, client):
         db.session.delete(db.session.get_one(Device, device_id))
         db.session.commit()
         assert db.session.get(TouchscreenSetup, device_id) is None
+
+
+# --- the Soloist key, from the phone's wizard -----------------------------------------------------
+
+
+def test_a_key_from_the_wizard_needs_a_code_the_touchscreen_asked_for(app, client, anonymous_client):
+    device_id = _following(app, client)
+
+    # No code yet: nothing to save a key against.
+    spent = _api(client, device_id, "soloist-key", {"api_key": KEY})
+    assert (spent.status_code, spent.get_json()) == (409, {"error": "spent"})
+
+    _signed_in(client, anonymous_client, device_id)
+    client.post(CODES_URL, json={"person": PERSON}, headers=_auth())
+    # An overlong key is asked for again, and the code is still good for the right one.
+    long = _api(client, device_id, "soloist-key", {"api_key": "k" * 513})
+    assert (long.status_code, long.get_json()) == (422, {"error": "invalid"})
+    assert _api(client, device_id, "soloist-key", {"api_key": KEY}).status_code == 204
+    # Used up: a second key has nothing to be saved against.
+    assert _api(client, device_id, "soloist-key", {"api_key": KEY}).status_code == 409
+    assert _status(client).step == "soloist_sign_in"
+
+
+def test_the_wizards_posts_are_json_from_the_sites_own_pages(app, client):
+    device_id = _following(app, client)
+    url = f"/device/{device_id}/setup/api/location/skip"
+
+    # A form, a text/plain body that reads as JSON, and JSON another site's script sent: none acts.
+    assert client.post(url, data={}).status_code == 400
+    assert client.post(url, data="{}", content_type="text/plain").status_code == 400
+    assert client.post(url, json={}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 400
+    with app.app_context():
+        assert db.session.get_one(TouchscreenSetup, device_id).location_done_at is None
+    # A browser too old to say where a request came from still sends JSON only from this site (the preflight).
+    assert client.post(url, json={}).status_code == 204
+
+
+def test_only_its_owner_calls_a_screens_wizard_api(app, client, anonymous_client):
+    device_id = _following(app, client)
+    someone = app.test_client()
+    someone.environ_base["HTTP_REMOTE_SUB"] = f"not-{USER}"
+
+    for path in ("spotify", "soloist-key", "location/near", "location/postcode", "location/save", "location/skip"):
+        assert _api(someone, device_id, path).status_code == 404
+        assert _api(anonymous_client, device_id, path).status_code == 401
+    assert someone.get(f"/device/{device_id}/setup/api/location").status_code == 404
+    assert _status(client) == SetupStatus(step="spotify")

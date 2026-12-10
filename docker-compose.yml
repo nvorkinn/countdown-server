@@ -60,6 +60,8 @@ services:
     command: ["gunicorn", "--bind", "0.0.0.0:5000", "wsgi:app"]
     volumes:
       - broker_data:/app/data
+      # The phone wizards' bundles (broker/services/wizard_bundles.py), which the broker unpacks here and Caddy serves.
+      - countdown_wizard:/srv/wizard
     # Fetched from OpenBao by the deploy workflow, as are the other services' env_files.
     env_file:
       - broker.env
@@ -88,6 +90,7 @@ services:
       #   of a touchscreen's people pastes their Spotify Soloist key, let in by the code in its link), /spotify/sign-in
       #   and its callback (where a phone signs one of them in to Spotify, let in the same way) and the static files.
       #   /pair/add and /pair/token are behind the login, and so are the browser calls (/api/stops, /api/places).
+      #   /wizard/* is behind the login too, and never reaches the broker: Caddy serves it from the wizards' volume.
       # - API_HOST, the screens' API (Bearer secrets) and the status endpoint (its own token): no login, and nothing
       #   else is served there.
       # - LEGACY_HOST, the one name both shared before the split: the screens' API still, for boards flashed then, and
@@ -121,8 +124,24 @@ services:
       caddy_0.@public.path: /about /soloist /spotify/sign-in /spotify/sign-in/callback /static/*
       caddy_0.handle_1: "@public"
       caddy_0.handle_1.reverse_proxy: "{{upstreams 5000}}"
+      # The phone wizards (the-max-mix's, a folder per release: broker/services/wizard_bundles.py), which Caddy serves
+      # itself from the volume the broker unpacks them in, mounted read-only at /srv/wizard: /wizard/<tag>/... is
+      # /srv/wizard/<tag>/..., behind the same login as the rest of the site. A release's files never change, but only
+      # the hashed ones under assets/ are kept for good; the page itself (and anything else) is checked each time, so a
+      # phone never runs a wizard from before its bundle was replaced by hand. Dot-names are hidden: the broker
+      # unpacks a bundle in one (.<tag>-<random>) and renames it into place when it is whole.
+      caddy_0.@wizard.path: /wizard/*
+      caddy_0.@wizard_assets.path: /wizard/*/assets/*
+      caddy_0.@wizard_pages.path: /wizard/*
+      caddy_0.@wizard_pages.not: path /wizard/*/assets/*
+      caddy_0.handle_2: "@wizard"
       caddy_0.handle_2.import: countdown_auth
-      caddy_0.handle_2.reverse_proxy: "{{upstreams 5000}}"
+      caddy_0.handle_2.root: "* /srv"
+      caddy_0.handle_2.header_0: '@wizard_assets Cache-Control "max-age=31536000, immutable"'
+      caddy_0.handle_2.header_1: "@wizard_pages Cache-Control no-cache"
+      caddy_0.handle_2.file_server.hide: ".*"
+      caddy_0.handle_3.import: countdown_auth
+      caddy_0.handle_3.reverse_proxy: "{{upstreams 5000}}"
       # The bare domain has nothing of its own: send it to the settings site, keeping the path (so the apex's /about
       # works). A temporary redirect, so browsers don't remember it if the apex ever gets a page. Needs A records for
       # both names pointing at the edge, or Caddy can't get a certificate.
@@ -514,6 +533,8 @@ services:
       # certificate, and Let's Encrypt rate-limits repeated issuance.
       - caddy_data:/data
       - caddy_config:/config
+      # The phone wizards the broker unpacks, to serve at /wizard/ on the settings site (countdown-server's labels).
+      - countdown_wizard:/srv/wizard:ro
     # Up means taking connections on 443. deploy-context.sh's `--wait` holds the deploy job until then.
     healthcheck:
       test: ["CMD", "nc", "-z", "-w", "3", "127.0.0.1", "443"]
@@ -607,6 +628,11 @@ volumes:
       type: none
       o: bind
       device: /opt/countdown-server/data
+  # The phone wizards' bundles, a folder per release of the-max-mix: fetched again whenever one is missing, so nothing
+  # in it needs backing up. The broker writes it and the reverse proxy reads it: prod's Caddy here, and in dev
+  # home-stack's, which mounts this volume by its name (read-only, at /srv/wizard).
+  countdown_wizard:
+    name: countdown_wizard
   # Fixed names so the volumes don't depend on the compose project (directory) name.
   caddy_data:
     name: caddy_data

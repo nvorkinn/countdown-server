@@ -1,5 +1,5 @@
 {# What the pairing page does with a token or a code from its link: pair.html, and touchscreen_pair.html for a
-   touchscreen's token. It needs #waiting, #waiting-note, #code-card and #code-form. #}
+   touchscreen's token. It needs #waiting, #waiting-note, #code-card, #code-form and #code-version. #}
 <script>
     // A device that has just finished WiFi setup sends its owner here with a pairing token, normally
     // in the fragment, which browsers never send to a server. The device may not have registered yet,
@@ -8,6 +8,10 @@
     var token = location.hash.slice(1) || {{ token|tojson }};
     var GIVE_UP_AFTER_MS = 90000;
     var code = {{ code|tojson }};
+    // The version a touchscreen's link says it runs (?v=<tag>+<commit>), which says which phone wizard is its own.
+    // Sent with the token, and with a typed code; the server takes only a release's tag from it.
+    var version = new URLSearchParams(location.search).get("v") || "";
+    document.getElementById("code-version").value = version;
     if (code && !/^[0-9a-f]{64}$/.test(token)) {
         document.getElementById("code-form").submit();
     } else if (/^[0-9a-f]{64}$/.test(token)) {
@@ -27,11 +31,11 @@
             fetch("{{ url_for('pages.pair_by_token') }}", {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({token: token}),
+                body: JSON.stringify(version ? {token: token, version: version} : {token: token}),
             }).then(function (response) {
                 if (response.status === 200) {
-                    // A touchscreen goes on through the rest of its own setup on this phone (Spotify, the Soloist
-                    // key and what follows); an e-paper screen goes on to its settings.
+                    // A touchscreen goes on to its phone wizard, for the rest of its own setup on this phone
+                    // (Spotify, the Soloist key and what follows); an e-paper screen goes on to its settings.
                     return response.json().then(function (body) {
                         location.replace(body.type === "touchscreen"
                             ? "{{ url_for('pages.device_config') }}/" + encodeURIComponent(body.device_id) + "/setup"

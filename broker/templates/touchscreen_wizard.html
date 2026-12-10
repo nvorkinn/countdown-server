@@ -1,0 +1,72 @@
+{# The wait for a touchscreen's phone wizard (pages.phone_setup): the-max-mix's own pages for the version the touchscreen
+   runs, which the server fetches the first time a phone needs them (services/wizard_bundles.py). The page asks how
+   that stands until it can go there; a fetch that failed says so, with a button to try again. A touchscreen that
+   sent no version a release has (`none`) has no wizard to wait for, and is to be updated. #}
+{% extends "touchscreen_base.html" %}
+{% from "_touchscreen_marks.html" import cross %}
+
+{% block title %}Setting up{% endblock %}
+{% block heading %}Setting up{% endblock %}
+
+{% block content %}
+<div class="step" id="wizardWait"{% if state not in ("fetching", "ready") %} hidden{% endif %}>
+    <div class="spinner" aria-hidden="true"></div>
+    <h2 class="lead" role="status">One moment…</h2>
+    <p class="note">Getting the setup ready for your touchscreen.</p>
+</div>
+
+<div class="step" id="wizardFailed"{% if state != "failed" %} hidden{% endif %}>
+    {{ cross() }}
+    <h2 class="lead" role="alert">We couldn't load the setup.</h2>
+    <p class="note">Check this phone is online, then try again.</p>
+    <button type="button" class="button" id="wizardRetry">Try again</button>
+</div>
+
+<div class="step" id="wizardNone"{% if state != "none" %} hidden{% endif %}>
+    {{ cross() }}
+    <h2 class="lead" role="alert">Your touchscreen needs an update.</h2>
+    <p class="note">Update the touchscreen, then scan the code on its screen again.</p>
+</div>
+
+<script>
+    // Ask how the wizard stands every second and a half, and go to it once it is there. A question that gets no
+    // answer is asked again: the phone may be between networks.
+    (() => {
+        const statusUrl = {{ url_for("pages.wizard_status", device_id=device_id)|tojson }};
+        const wait = document.getElementById("wizardWait");
+        const failed = document.getElementById("wizardFailed");
+        const none = document.getElementById("wizardNone");
+        const POLL_MS = 1500;
+
+        const show = state => {
+            wait.hidden = state !== "fetching" && state !== "ready";
+            failed.hidden = state !== "failed";
+            none.hidden = state !== "none";
+        };
+        const take = answer => {
+            show(answer.state);
+            if (answer.state === "ready" && answer.url) {
+                location.replace(answer.url);
+            } else if (answer.state === "fetching") {
+                setTimeout(ask, POLL_MS);
+            }
+        };
+        const ask = () => {
+            fetch(statusUrl, {headers: {Accept: "application/json"}})
+                .then(response => (response.ok ? response.json() : Promise.reject(new Error("not ok"))))
+                .then(take)
+                .catch(() => setTimeout(ask, POLL_MS));
+        };
+        document.getElementById("wizardRetry").addEventListener("click", () => {
+            show("fetching");
+            fetch(statusUrl, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})
+                .then(response => (response.ok ? response.json() : Promise.reject(new Error("not ok"))))
+                .then(take)
+                .catch(() => show("failed"));
+        });
+        if ({{ state|tojson }} === "fetching") {
+            setTimeout(ask, POLL_MS);
+        }
+    })();
+</script>
+{% endblock %}

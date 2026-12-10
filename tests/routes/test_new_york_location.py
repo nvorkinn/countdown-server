@@ -16,7 +16,7 @@ from broker.db import db
 from broker.models import DeviceConfig
 from broker.services import renderer_config, us_zips
 from tests import new_york
-from tests.routes.test_touchscreen_setup_location import _html, _url
+from tests.routes.test_touchscreen_setup_api import _post
 from tests.routes.test_touchscreen_setup_status import _following, _key_saved, _report
 
 TIMES_SQUARE_ZIP = {
@@ -152,23 +152,25 @@ def test_a_setups_zip_code_offers_its_subway_stations_with_their_bullets(app, cl
     app.config["GEODATA_DIR"] = str(new_york.write(tmp_path))
     responses.get(LOOKUP_URL.format(zip="10036"), json=TIMES_SQUARE_ZIP)
 
-    page = _html(client.post(_url(at_location, "/postcode"), data={"postcode": "10036-1234"}))
+    answer = _post(client, at_location, "postcode", {"postcode": "10036-1234"})
 
-    assert "The touchscreen can show live subway times" in page
-    assert 'name="postcode" value="10036"' in page
+    assert (answer["us"], answer["subway"], answer["lametro"]) == (True, True, False)
+    assert answer["place"]["postcode"] == "10036"
     # Times Sq's two stations; Grand Central's is over a walk away from the ZIP code's place.
-    assert page.count('name="stop" value="MTA:') == 2
-    assert '<span class="chip is-bullet" style="background: #F6BC26; color: #000000">N</span>' in page
-    assert "Bus stops" not in page
+    assert len(answer["stations"]) == 2
+    assert all(station["id"].startswith("MTA:") and station["bullets"] for station in answer["stations"])
+    lines = [line for station in answer["stations"] for line in station["lines"]]
+    assert {"name": "N", "background": "#f6bc26", "text": "#000000"} in lines
+    assert answer["bus_stops"] == []
 
 
 @responses.activate
 def test_a_setups_save_in_new_york_saves_the_zip_code_and_its_stations(app, client, at_location, tmp_path):
     app.config["GEODATA_DIR"] = str(new_york.write(tmp_path))
 
-    page = _html(client.post(_url(at_location, "/save"), data={"postcode": "10036", "stop": ["MTA:127", "MTA:R16"]}))
+    answer = _post(client, at_location, "save", {"postcode": "10036", "stop_ids": ["MTA:127", "MTA:R16"]})
 
-    assert "You're all set!" in page
+    assert answer["saved"]["stop_count"] == 2
     with app.app_context():
         config = db.session.get_one(DeviceConfig, at_location)
         assert (config.postcode, config.tfl_stop_ids) == ("10036", ["MTA:127", "MTA:R16"])

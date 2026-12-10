@@ -19,7 +19,7 @@ from broker.services import panels, renderer_config, stops
 from tests import los_angeles, new_york
 from tests.routes.test_new_york_panels import MTA_ALERTS, NWS
 from tests.routes.test_touchscreen_panels import PANELS, _stored
-from tests.routes.test_touchscreen_setup_location import _html, _url
+from tests.routes.test_touchscreen_setup_api import _post
 from tests.routes.test_touchscreen_setup_status import _following, _key_saved, _report
 from tests.routes.test_touchscreens import _auth, _paired
 
@@ -120,27 +120,31 @@ def test_the_stop_search_lists_la_stops_after_new_yorks(device):
 def test_a_setups_zip_code_offers_metros_stations_in_line_colours_and_bus_stops_plain(client, at_location):
     responses.get(LOOKUP_URL.format(zip="90017"), json=DOWNTOWN_ZIP)
 
-    page = _html(client.post(_url(at_location, "/postcode"), data={"postcode": "90017"}))
+    answer = _post(client, at_location, "postcode", {"postcode": "90017"})
 
-    assert "The touchscreen can show live Metro times" in page
+    # LA Metro's, to be credited as the data's source; not New York's subway.
+    assert (answer["us"], answer["subway"], answer["lametro"]) == (True, False, True)
     # The three nearest stations and five nearest bus stops, the stations without "Station".
-    assert page.count('name="stop" value="LAMETRO:rail:') == 3
-    assert page.count('name="stop" value="LAMETRO:bus:') == 5
-    assert '<span class="stop-name">7th Street / Metro Center</span>' in page
-    assert '<span class="chip is-bullet" style="background: #FDB913; color: #000000">E</span>' in page
-    assert '<span class="stop-letter is-plain">SB</span>Flower / 7th' in page
-    assert '<span class="chip is-plain">460</span>' in page
-    assert "is-bus" not in page
-    assert "Data: LA Metro" in page
+    stations, bus_stops = answer["stations"], answer["bus_stops"]
+    assert [station["id"].startswith("LAMETRO:rail:") for station in stations] == [True] * 3
+    assert [stop["id"].startswith("LAMETRO:bus:") for stop in bus_stops] == [True] * 5
+    assert "7th Street / Metro Center" in [station["name"] for station in stations]
+    assert all(station["bullets"] for station in stations)
+    lines = [line for station in stations for line in station["lines"]]
+    assert {"name": "E", "background": "#fdb913", "text": "#000000"} in lines
+    flower = next(stop for stop in bus_stops if stop["name"] == "Flower / 7th")
+    assert (flower["letter"], flower["plain"]) == ("SB", True)
+    assert "460" in [route for stop in bus_stops for route in stop["routes"]]
+    assert all(stop["plain"] for stop in bus_stops)
 
 
 @responses.activate
 def test_a_setups_save_in_los_angeles_saves_its_stops_and_pacific_time(app, client, at_location):
     stop_ids = ["LAMETRO:rail:80122S", "LAMETRO:bus:3674"]
 
-    page = _html(client.post(_url(at_location, "/save"), data={"postcode": "90012", "stop": stop_ids}))
+    answer = _post(client, at_location, "save", {"postcode": "90012", "stop_ids": stop_ids})
 
-    assert "You're all set!" in page
+    assert answer["saved"]["stop_count"] == 2
     with app.app_context():
         config = db.session.get_one(DeviceConfig, at_location)
         assert config.tfl_stop_ids == stop_ids

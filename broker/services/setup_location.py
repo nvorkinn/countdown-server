@@ -1,4 +1,4 @@
-"""Where a touchscreen is, as its owner says on their phone during its setup (routes/setup_location.py).
+"""Where a touchscreen is, as its owner says on their phone during its setup (routes/setup_api.py).
 
 The owner picks a postcode near where the phone is, or types one, and then the stops they use. From the postcode come
 the touchscreen's local notices (the notice board) and its weather (the town at the postcode's position); the stops

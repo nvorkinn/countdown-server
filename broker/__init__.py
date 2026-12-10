@@ -27,7 +27,7 @@ from .routes import (
     place_search,
     podcast_search,
     register,
-    setup_location,
+    setup_api,
     soloist_page,
     spotify_oauth,
     spotify_sign_in_page,
@@ -106,7 +106,7 @@ def create_app() -> Flask:
     app.register_blueprint(place_search.bp)
     app.register_blueprint(podcast_search.bp)
     app.register_blueprint(location.bp)
-    app.register_blueprint(setup_location.bp)
+    app.register_blueprint(setup_api.bp)
     app.register_blueprint(frames.bp)
     app.register_blueprint(kiosk_health.bp)
     app.register_blueprint(status.bp)

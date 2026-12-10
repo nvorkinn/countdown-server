@@ -61,6 +61,9 @@ def load(app: Flask) -> None:
     app.config["TFL_APP_KEY"] = os.environ.get("TFL_APP_KEY", "")
     # The IP location data for suggesting a weather location (services/geoip.py); the image has it in /app/geodata.
     app.config["GEODATA_DIR"] = os.environ.get("GEODATA_DIR", str(Path(__file__).resolve().parent.parent / "geodata"))
+    # Where the phone wizards' bundles are unpacked, a folder per release (services/wizard_bundles.py): the volume
+    # Caddy serves /wizard/ from (docker-compose.yml), which the broker writes and Caddy only reads.
+    app.config["WIZARD_ROOT"] = os.environ.get("WIZARD_ROOT", "/srv/wizard")
     app.config["CREDENTIAL_ENCRYPTION_KEY"] = os.environ["CREDENTIAL_ENCRYPTION_KEY"]
     # Unset (the default) turns GET /api/status/devices off.
     app.config["STATUS_TOKEN"] = os.environ.get("STATUS_TOKEN", "")

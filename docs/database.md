@@ -36,6 +36,7 @@ erDiagram
         datetime display_last_seen_at
         string type "epaper or touchscreen"
         string update_channel "stable or beta; a touchscreen's, set by an admin"
+        string wizard_tag "release tag of a touchscreen's phone wizard; NULL without"
     }
     device_users {
         string device_id PK, FK
@@ -174,7 +175,7 @@ erDiagram
 
 | Table | One row per | Notes |
 |---|---|---|
-| `devices` | screen | Created when the screen registers. Who it's linked to is in `device_users`. `last_seen_at` and `display_last_seen_at` are updated at most once a minute; the latter decides whether the pool still draws the screen. `update_channel` is which releases a touchscreen's updater installs: `stable` for every device until an admin moves it. |
+| `devices` | screen | Created when the screen registers. Who it's linked to is in `device_users`. `last_seen_at` and `display_last_seen_at` are updated at most once a minute; the latter decides whether the pool still draws the screen. `update_channel` is which releases a touchscreen's updater installs: `stable` for every device until an admin moves it. `wizard_tag` is the release tag of the version a touchscreen said it runs when it was last paired (`services/wizard_bundles.py`), which is the phone wizard its owner's phone is sent to (`/wizard/<tag>/`): set by each pairing (to none for a link with no version a release has), and cleared when the touchscreen changes hands. |
 | `device_users` | screen | A user linked to a device, with a role: its one `owner` (a partial unique index allows one), or a `member` (none yet). An e-paper screen has just its owner's row. The user id is a plain string (there's no users table). `Device.owner` reads and sets the owner's row, in Python and in queries. |
 | `device_config` | screen | Created at registration with the size the screen reported. `tfl_stop_ids` holds TfL and Entur (`NSR:...`) stops in the owner's order. |
 | `pairing_codes` | live code | 10 minutes, one use. Expired codes are swept whenever a new one is issued. |
@@ -188,7 +189,7 @@ erDiagram
 | `nrk_sessions` | linked NRK account | radio.nrk.no's session (`services/nrk_session.py`): its cookies (the `Cookie` header a signed-in browser sends), pasted on `/account/nrk`, and an access token, both encrypted, the token's expiry and NRK's id for the person. The token is renewed with the cookies before it expires, by the NRK provider and the touchscreen's podcast routes; a session NRK refuses to renew is deleted. |
 | `soloist_keys` | touchscreen and person | A person's own Spotify Soloist API key, encrypted, sent only to the touchscreen it was saved for. `person` is the touchscreen's name for them. |
 | `soloist_codes` | live code | A touchscreen's code for one of its people to save their key with: 10 minutes, one use. Lapsed codes are swept whenever a new one is issued. |
-| `touchscreen_setups` | touchscreen that reports on its setup | What a touchscreen's setup needs kept, so that it and its owner's phone show the same step (`services/touchscreen_setup.py`): the PKCE challenge of its first Spotify sign-in (never the verifier), what the touchscreen reports (its Soloist's name and sign-in, its phone paired, finished) and what the phone's pages did (back from Spotify, location saved or skipped). Made by its first report, before it is paired; reset when it changes hands. |
+| `touchscreen_setups` | touchscreen that has reported on its setup | What a touchscreen's setup needs kept, so that it and its owner's phone show the same step (`services/touchscreen_setup.py`): the PKCE challenge of its first Spotify sign-in (never the verifier), what the touchscreen reports (its Soloist's name and sign-in, its phone paired, finished) and what the phone's wizard did (back from Spotify, location saved or skipped). Made by its first report, before it is paired; reset when it changes hands. |
 | `clip_kiosks` | touchscreen with a Matrix user | `@kiosk-<device id>`, which the broker made on the homeserver as the clips' application service (`services/clips.py`), and the display name last set on it, so a renamed touchscreen's is set again. |
 | `clip_rooms` | pair of touchscreens that have sent each other a clip | The unencrypted Matrix room their clips go through, made by the first to send. |
 | `clips` | clip and recipient | A row in a touchscreen's inbox: the homeserver keeps the file (`mxc`) and the message (`event_id`). A delete only sets `deleted_at`; every 15 minutes `clips.purge` redacts the message of each deleted or week-old row (`redacted_at`), has the file deleted once no row that's kept has it, and drops the rows. |

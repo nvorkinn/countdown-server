@@ -50,6 +50,10 @@ class Device(Model):
     # Which releases a touchscreen's updater installs, one of UPDATE_CHANNELS, which its config's update_channel
     # answers. Every device starts on stable; only an admin moves one (routes/admin.py), never its owner or a save.
     update_channel: Mapped[UpdateChannel] = mapped_column(String, default="stable", server_default=text("'stable'"))
+    # The release tag of the app a touchscreen said it runs when it was last paired (services/wizard_bundles.tag_of),
+    # which is the phone wizard its owner's phone is sent to (/wizard/<tag>/). None for an e-paper screen, and for a
+    # touchscreen that sent no version (an older one, whose setup is the broker's own pages) or changed hands since.
+    wizard_tag: Mapped[str | None] = mapped_column(String)
 
     config: Mapped[DeviceConfig | None] = relationship(back_populates="device", cascade="all, delete-orphan")
     pairing_codes: Mapped[list[PairingCode]] = relationship(back_populates="device", cascade="all, delete-orphan")
@@ -665,9 +669,9 @@ class SpotifySignIn(Model):
 class TouchscreenSetup(Model):
     """A touchscreen's setup, run on its own screen and its owner's phone in step (services/touchscreen_setup.py).
 
-    The row is there from the touchscreen's first report (PUT /api/devices/setup), which says it takes part; one
-    without is set up the older way. It keeps what only the touchscreen knows and reports, and what the phone's pages
-    do that leaves no other trace. The step itself is worked out from these and the rest of what the broker knows.
+    The row is there from the touchscreen's first report (PUT /api/devices/setup), which it sends as soon as it has
+    registered. It keeps what only the touchscreen knows and reports, and what the phone's wizard does that leaves no
+    other trace. The step itself is worked out from these and the rest of what the broker knows.
     """
 
     __tablename__ = "touchscreen_setups"

@@ -1,72 +1,304 @@
-"""Test a new touchscreen's setup on its owner's phone from its one QR code: pair, Spotify, the Soloist key, done.
+"""Test how a touchscreen's owner's phone gets to its phone wizard: the version at pairing, and /device/<id>/setup.
 
-After pairing, the phone lands on /device/setup, which sends it to whatever the touchscreen has asked for next, and
-the Spotify callback and the Soloist page send it back there while the screen has no key yet.
+The touchscreen's QR code says which version it runs. Pairing keeps that release's tag, and /device/<id>/setup sends
+the phone to that tag's wizard (/wizard/<tag>/, which Caddy serves) once its bundle is unpacked, waiting for the fetch
+until then (services/wizard_bundles.py, whose own tests are tests/services/test_wizard_bundles.py).
 """
 
+import pytest
+
+from broker.db import db
+from broker.models import Device
+from broker.services import pairing, wizard_bundles
 from tests.conftest import USER
-from tests.routes.test_touchscreen_soloist import CODES_URL, KEY, PAGE_URL, PERSON, _paste
+from tests.routes.test_pairing_token import token_for_secret
+from tests.routes.test_touchscreen_soloist import CODES_URL, KEY, PERSON, _paste
 from tests.routes.test_touchscreen_spotify_sign_in import ASKED, CALLBACK_URL, CODE, SIGN_INS_URL
-from tests.routes.test_touchscreens import _auth, _paired, _registered
+from tests.routes.test_touchscreens import SECRET, _auth, _paired, _registered
 
-SETUP_URL = "/device/setup"
-
-
-def _sign_in(client):
-    response = client.post(SIGN_INS_URL, json=ASKED, headers=_auth())
-    assert response.status_code == 201
-    return response.get_json()["id"]
+TAG = "v2.54.0-beta"
+VERSION = f"{TAG}+5e8c0aa1b2c3d4e5f60718293a4b5c6d7e8f9012"
 
 
-def _code(client):
-    response = client.post(CODES_URL, json={"person": PERSON}, headers=_auth())
-    assert response.status_code == 201
-    return response.get_json()["code"]
+@pytest.fixture
+def fetches(monkeypatch):
+    """Keep the bundles' fetches from running: return the tags asked for, for a test to finish as it likes."""
+    started = []
+    monkeypatch.setattr(wizard_bundles, "_start", lambda _app, tag: started.append(tag))
+    return started
 
 
-def test_the_phone_waits_until_the_touchscreen_asks_for_a_sign_in(app, client):
-    _paired(app, client)
+def _pair_by_token(client, version=VERSION):
+    body = {"token": token_for_secret(SECRET)} | ({"version": version} if version is not None else {})
+    return client.post("/pair/token", json=body)
 
-    page = client.get(SETUP_URL)
+
+def _tag(app, device_id):
+    with app.app_context():
+        return db.session.get_one(Device, device_id).wizard_tag
+
+
+def _unpacked(app, tag=TAG):
+    """Put a bundle in place, as a fetch that worked leaves it."""
+    with app.app_context():
+        folder = wizard_bundles._root() / tag
+    folder.mkdir(parents=True)
+    (folder / "index.html").write_text("<!doctype html>")
+
+
+def _wizard_paired(app, client, version=VERSION):
+    device_id = _registered(app, client)
+    assert _pair_by_token(client, version).status_code == 200
+    return device_id
+
+
+def _state(client, device_id, method="GET"):
+    response = client.open(f"/device/{device_id}/setup/wizard", method=method, json={} if method == "POST" else None)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    return response.get_json()
+
+
+# --- the version at pairing -----------------------------------------------------------------------
+
+
+def test_pairing_keeps_the_release_the_touchscreen_says_it_runs(app, client):
+    device_id = _registered(app, client)
+
+    response = _pair_by_token(client)
+
+    assert response.get_json() == {"status": "paired", "type": "touchscreen", "device_id": device_id}
+    assert _tag(app, device_id) == TAG
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        None,
+        "",
+        "main",
+        "2.54.0",
+        "v2.54",
+        "v2.54.0-rc1",
+        "v2.54.0-beta/../..",
+        "../v2.54.0",
+        "V2.54.0",
+        f"v2.54.0+{'c' * 200}",
+    ],
+)
+def test_a_version_that_isnt_a_releases_pairs_with_no_wizard(app, client, version):
+    device_id = _registered(app, client)
+
+    assert _pair_by_token(client, version).status_code == 200
+
+    assert _tag(app, device_id) is None
+
+
+@pytest.mark.parametrize(
+    ("version", "tag"),
+    [
+        ("v2.53.0+1ada1d2", "v2.53.0"),
+        ("v2.54.0-beta.3+5e8c0aa", "v2.54.0-beta.3"),
+        ("v10.0.12", "v10.0.12"),
+        # A "+" the link didn't encode, as a query string reads it.
+        ("v2.54.0-beta 5e8c0aa", "v2.54.0-beta"),
+    ],
+)
+def test_the_tag_is_the_part_before_the_commit(version, tag):
+    assert wizard_bundles.tag_of(version) == tag
+
+
+def test_pairing_again_with_another_version_replaces_the_tag(app, client):
+    device_id = _wizard_paired(app, client)
+
+    _pair_by_token(client, "v2.55.0+0000000")
+    assert _tag(app, device_id) == "v2.55.0"
+    # And with none, as a link without one would: no version's wizard is kept from an earlier pairing.
+    _pair_by_token(client, None)
+    assert _tag(app, device_id) is None
+
+
+def test_a_typed_code_carries_the_version_too(app, client):
+    device_id = _registered(app, client)
+    with app.app_context():
+        code = pairing.issue_code(device_id)
+
+    response = client.post("/pair/add", data={"code": code, "version": VERSION})
+
+    # A touchscreen goes on to its setup, as one paired by its token does.
+    assert (response.status_code, response.headers["Location"]) == (302, f"/device/{device_id}/setup")
+    assert _tag(app, device_id) == TAG
+
+
+def test_a_touchscreen_that_changes_hands_loses_its_wizard_until_it_is_paired_again(app, client):
+    device_id = _wizard_paired(app, client)
+
+    with app.app_context():
+        pairing.claim(db.session.get_one(Device, device_id), "someone-new")
+        db.session.commit()
+
+    assert _tag(app, device_id) is None
+
+
+def test_an_e_paper_screen_keeps_no_version(app, client, register_device):
+    device_id, _ = register_device(SECRET)
+
+    assert _pair_by_token(client).get_json()["type"] == "epaper"
+
+    assert _tag(app, device_id) is None
+    assert client.get(f"/device/{device_id}/setup").headers["Location"] == "/pair/done"
+
+
+def test_the_pairing_page_sends_the_version_with_the_token_and_with_a_typed_code(app, client):
+    _registered(app, client)
+
+    link = f"/pair/add?v={VERSION.replace('+', '%2B')}&t={token_for_secret(SECRET)}"
+    html = client.get(link).get_data(as_text=True)
+
+    assert 'new URLSearchParams(location.search).get("v")' in html
+    assert "{token: token, version: version}" in html
+    assert '<input type="hidden" name="version" id="code-version" value="">' in html
+
+
+def test_signed_in_the_sign_up_page_passes_the_version_on(client):
+    response = client.get(f"/pair?t={token_for_secret(SECRET)}&v={VERSION.replace('+', '%2B')}")
+
+    assert response.status_code == 302
+    assert "v=v2.54.0-beta%2B5e8c0aa" in response.headers["Location"]
+
+
+# --- /device/<id>/setup ---------------------------------------------------------------------------
+
+
+def test_with_its_bundle_unpacked_the_phone_goes_to_the_wizard(app, client, fetches):
+    device_id = _wizard_paired(app, client)
+    _unpacked(app)
+
+    response = client.get(f"/device/{device_id}/setup")
+
+    assert response.status_code == 303
+    assert response.headers["Location"] == f"/wizard/{TAG}/?device={device_id}"
+    assert fetches == []
+    assert _state(client, device_id) == {"state": "ready", "url": f"/wizard/{TAG}/?device={device_id}"}
+
+
+def test_without_it_the_fetch_starts_once_and_the_page_waits(app, client, fetches):
+    device_id = _wizard_paired(app, client)
+
+    page = client.get(f"/device/{device_id}/setup")
 
     assert page.status_code == 200
     assert page.headers["Cache-Control"] == "no-store"
-    assert "location.reload()" in page.get_data(as_text=True)
+    html = page.get_data(as_text=True)
+    assert "/static/touchscreen_setup.css" in html
+    assert '<div class="step" id="wizardWait">' in html
+    assert '<div class="step" id="wizardFailed" hidden>' in html
+    assert f'"/device/{device_id}/setup/wizard"' in html
+    # Asked again, by the page or by a second phone, it is the same fetch.
+    assert _state(client, device_id) == {"state": "fetching"}
+    assert client.get(f"/device/{device_id}/setup").status_code == 200
+    assert fetches == [TAG]
+    # Once it is in place the page is told where to go, and the setup's address goes there itself.
+    _unpacked(app)
+    assert _state(client, device_id) == {"state": "ready", "url": f"/wizard/{TAG}/?device={device_id}"}
+    assert client.get(f"/device/{device_id}/setup").status_code == 303
 
 
-def test_the_whole_visit_runs_from_pairing_to_ready(app, client, anonymous_client):
+def test_a_fetch_that_failed_says_so_until_the_phone_tries_again(app, client, monkeypatch):
+    device_id = _wizard_paired(app, client)
+    attempts = []
+
+    def fail(_tag):
+        attempts.append(_tag)
+        msg = "GitHub answered 404 for the archive"
+        raise wizard_bundles.BundleError(msg)
+
+    monkeypatch.setattr(wizard_bundles, "fetch", fail)
+    monkeypatch.setattr(wizard_bundles, "_start", wizard_bundles._run)
+
+    html = client.get(f"/device/{device_id}/setup").get_data(as_text=True)
+
+    assert '<div class="step" id="wizardFailed">' in html
+    assert '<div class="step" id="wizardWait" hidden>' in html
+    assert "Try again" in html
+    # Neither the page's questions nor a reload fetch it again: only the button does.
+    assert _state(client, device_id) == {"state": "failed"}
+    assert client.get(f"/device/{device_id}/setup").status_code == 200
+    assert attempts == [TAG]
+    assert _state(client, device_id, "POST") == {"state": "failed"}
+    assert attempts == [TAG, TAG]
+    # No other version's wizard stands in, whatever else is unpacked.
+    _unpacked(app, "v2.53.0")
+    assert _state(client, device_id) == {"state": "failed"}
+
+
+def test_trying_again_is_json_from_the_sites_own_page(app, client, fetches):
+    device_id = _wizard_paired(app, client)
+    url = f"/device/{device_id}/setup/wizard"
+
+    assert client.post(url, data={}).status_code == 400
+    assert client.post(url, json={}, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 400
+    assert fetches == []
+
+
+def test_a_touchscreen_that_sent_no_version_is_to_be_updated(app, client, fetches):
+    device_id = _wizard_paired(app, client, version=None)
+
+    page = client.get(f"/device/{device_id}/setup")
+
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert '<div class="step" id="wizardNone">' in html
+    assert "Your touchscreen needs an update." in html
+    assert "scan the code on its screen again" in html
+    assert '<div class="step" id="wizardWait" hidden>' in html
+    assert _state(client, device_id) == {"state": "none"}
+    assert _state(client, device_id, "POST") == {"state": "none"}
+    assert fetches == []
+
+
+def test_one_set_up_already_is_told_it_is_ready(app, client, anonymous_client):
     device_id = _paired(app, client)
-    sign_in = _sign_in(client)
+    code = client.post(CODES_URL, json={"person": PERSON}, headers=_auth()).get_json()["code"]
+    _paste(anonymous_client, code, KEY)
 
-    to_spotify = client.get(SETUP_URL)
-    assert to_spotify.status_code == 302
-    assert to_spotify.headers["Location"] == f"/spotify/sign-in?id={sign_in}"
+    response = client.get(f"/device/{device_id}/setup")
 
-    # Back from Spotify on the public callback, which sends the phone on while the screen has no key.
+    assert (response.status_code, response.headers["Location"]) == (302, "/pair/done")
+
+
+def test_only_its_owner_sees_a_screens_setup(app, client, anonymous_client, fetches):
+    device_id = _wizard_paired(app, client)
+    someone = app.test_client()
+    someone.environ_base["HTTP_REMOTE_SUB"] = f"not-{USER}"
+
+    for url in (f"/device/{device_id}/setup", f"/device/{device_id}/setup/wizard"):
+        assert someone.get(url).status_code == 404
+        assert anonymous_client.get(url).status_code == 401
+    assert fetches == []
+
+
+# --- back from Spotify and the Soloist page ---------------------------------------------------------
+
+
+def test_spotify_and_the_soloist_page_send_the_phone_back_to_the_setup(app, client, anonymous_client):
+    device_id = _wizard_paired(app, client)
+    sign_in = client.post(SIGN_INS_URL, json=ASKED, headers=_auth()).get_json()["id"]
+
     back = anonymous_client.get(CALLBACK_URL, query_string={"state": sign_in, "code": CODE})
-    assert back.status_code == 302
-    assert back.headers["Location"] == f"/device/{device_id}/setup"
-    # The touchscreen hasn't asked for a code yet: wait.
-    assert client.get(back.headers["Location"]).status_code == 200
+    assert (back.status_code, back.headers["Location"]) == (302, f"/device/{device_id}/setup")
 
-    code = _code(client)
-    to_soloist = client.get(f"/device/{device_id}/setup")
-    assert to_soloist.headers["Location"] == f"{PAGE_URL}?code={code}"
-
+    code = client.post(CODES_URL, json={"person": PERSON}, headers=_auth()).get_json()["code"]
     saved = _paste(anonymous_client, code)
-    assert saved.status_code == 303
-    assert saved.headers["Location"] == f"/device/{device_id}/setup"
-
-    done = client.get(saved.headers["Location"])
-    assert done.status_code == 302
-    assert done.headers["Location"] == "/pair/done"
+    assert (saved.status_code, saved.headers["Location"]) == (303, f"/device/{device_id}/setup")
 
 
-def test_a_touchscreen_with_a_key_is_set_up_so_its_pages_say_so_as_before(app, client, anonymous_client):
+def test_a_touchscreen_with_a_key_is_set_up_so_its_pages_say_so(app, client, anonymous_client):
     _paired(app, client)
-    _paste(anonymous_client, _code(client))
+    first = client.post(CODES_URL, json={"person": PERSON}, headers=_auth()).get_json()["code"]
+    _paste(anonymous_client, first)
 
-    sign_in = _sign_in(client)
+    sign_in = client.post(SIGN_INS_URL, json=ASKED, headers=_auth()).get_json()["id"]
     page = anonymous_client.get(CALLBACK_URL, query_string={"state": sign_in, "code": CODE})
     assert page.status_code == 200
     assert "signed in on the touchscreen" in page.get_data(as_text=True)
@@ -77,7 +309,7 @@ def test_a_touchscreen_with_a_key_is_set_up_so_its_pages_say_so_as_before(app, c
 
 def test_a_refused_sign_in_does_not_go_on(app, client, anonymous_client):
     _paired(app, client)
-    sign_in = _sign_in(client)
+    sign_in = client.post(SIGN_INS_URL, json=ASKED, headers=_auth()).get_json()["id"]
 
     page = anonymous_client.get(CALLBACK_URL, query_string={"state": sign_in, "error": "access_denied"})
 
@@ -87,17 +319,8 @@ def test_a_refused_sign_in_does_not_go_on(app, client, anonymous_client):
 
 def test_an_unpaired_touchscreens_sign_in_does_not_go_on(app, client, anonymous_client):
     _registered(app, client)
-    sign_in = _sign_in(client)
+    sign_in = client.post(SIGN_INS_URL, json=ASKED, headers=_auth()).get_json()["id"]
 
     page = anonymous_client.get(CALLBACK_URL, query_string={"state": sign_in, "code": CODE})
 
     assert page.status_code == 200
-
-
-def test_only_its_owner_sees_a_screens_setup(app, client, anonymous_client):
-    device_id = _paired(app, client)
-    someone = app.test_client()
-    someone.environ_base["HTTP_REMOTE_SUB"] = f"not-{USER}"
-
-    assert someone.get(f"/device/{device_id}/setup").status_code == 404
-    assert anonymous_client.get(f"/device/{device_id}/setup").status_code == 401

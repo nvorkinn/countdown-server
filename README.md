@@ -277,29 +277,40 @@ Norway's), and `GET /api/stops/near?latitude=&longitude=` lists the Tube station
 500 m) near it, from TfL. Each needs a paired device's secret (or, for the postcodes near a position, its owner's
 login); none logs a position or a postcode.
 
-The pages a new touchscreen's setup sends its owner's phone through look like the setup the touchscreen is showing,
-not like the rest of the site (`templates/touchscreen_base.html`, `static/touchscreen_setup.css`): `/pair/add?t=` when
-the token is a registered touchscreen's, `/device/setup`, `/spotify/sign-in`, `/soloist` and `/pair/done`. The pairing
-page is the site's own for anything else (an e-paper screen's token, one no screen has registered with yet, a code).
+A new touchscreen's setup runs on its owner's phone in the **phone wizard**, which is the-max-mix's, not the
+broker's: each release of the-max-mix publishes the wizard as a static site (`wizard-<tag>.tar.gz` on the release),
+and the phone gets the one of the version the touchscreen runs, so the two always match. The touchscreen's QR code is
+`/pair/add?v=<version>#<token>`; pairing keeps the version's release tag (`devices.wizard_tag`), and
+`/device/<id>/setup`, the one address the setup always comes back to, sends the phone on to `/wizard/<tag>/?device=<id>`.
+Caddy serves `/wizard/` itself, behind the login, from a volume the broker unpacks the bundles in
+(`broker/services/wizard_bundles.py`). The first phone to need a tag has the broker download its bundle from GitHub,
+check its build attestation (it was built by the-max-mix's own release workflow: `broker/clients/attestations.py`, with
+no token) and unpack it; meanwhile the phone sees a page that waits, and says so if that failed, with a button to try
+again. An unverified bundle is never unpacked, and no other version's wizard stands in. A touchscreen whose code says
+no version a release has is asked to be updated and scanned again.
 
-A touchscreen that reports on its own setup has its phone's pages and its own screen show the same step
+The broker's own pages in that setup look like the setup the touchscreen is showing, not like the rest of the site
+(`templates/touchscreen_base.html`, `static/touchscreen_setup.css`): `/pair/add?t=` when the token is a registered
+touchscreen's, the wait at `/device/<id>/setup`, `/spotify/sign-in`, `/soloist` and `/pair/done`. The pairing page is
+the site's own for anything else (an e-paper screen's token, one no screen has registered with yet, a code).
+
+The touchscreen reports on its own setup, so that the wizard and its own screen show the same step
 (`services/touchscreen_setup.py`). It reports with `PUT /api/devices/setup`, first as soon as it has registered, with
 the PKCE challenge of its first person's Spotify sign-in, and later that its Soloist has signed in, that its phone is
 paired over Bluetooth, and that it has finished. The broker works the step out from those and from what it knows itself,
-and answers it to both at `GET /api/devices/setup` (the phone with its owner's login and `?device_id=`). The phone's
-`/device/<id>/setup` goes wherever the step says: straight to Spotify on a sign-in made from the reported challenge, on
-to the Soloist key, then pages that say what the touchscreen says (pick it in Spotify, where it is, Bluetooth), each
-watching for the step to change (`static/touchscreen_setup.js`). The touchscreen still exchanges Spotify's code itself,
-with a verifier that never leaves it. A touchscreen that never reports is set up as before.
+and answers it to both at `GET /api/devices/setup` (the phone with its owner's login and `?device_id=`). The touchscreen
+still exchanges Spotify's code itself, with a verifier that never leaves it.
 
-Where the touchscreen is, its owner says on the phone at that setup's location step (`broker/routes/setup_location.py`,
-`/device/<id>/setup/location`): "Use my location" asks the phone's browser where it is and posts that, and the page
-lists the UK postcodes nearest, or in the US the ZIP code it is in and then the nearest, never an office building's
-(`POST /api/postcodes/near` answers the same to a device; how many depends on how sure the phone is); or they type a UK or Norwegian postcode, or a US ZIP code. They then tick the Tube stations and bus stops near
-it, or in New York its subway stations, or in Los Angeles LA Metro's rail stations and bus stops. The save sets the
-touchscreen's notice board (the postcode), its weather (the town at the postcode's position) and its arrivals (the stops
-ticked), and ends the step; "Skip for now" ends it with nothing saved. A position is posted, never part of an address,
-and neither it nor a postcode is logged.
+The wizard acts through its API, `/device/<id>/setup/api/...` (`broker/routes/setup_api.py`): JSON, with the owner's
+login, for a touchscreen of theirs, and only from this site's own pages. `spotify` answers where to sign in (a sign-in
+made from the reported challenge); `soloist-key` saves the person's key against the code the touchscreen asked for,
+which the phone never sees; and `location/...` is where the touchscreen is. There the phone posts the position its
+browser found (`near`) for the UK postcodes nearest, or in the US the ZIP code it is in and then the nearest, never an
+office building's; or the owner types a UK or Norwegian postcode, or a US ZIP code (`postcode`), which answers the Tube
+stations and bus stops near it, or in New York its subway stations, or in Los Angeles LA Metro's rail stations and bus
+stops. The save (`save`) sets the touchscreen's notice board (the postcode), its weather (the town at the postcode's
+position) and its arrivals (the stops picked), and ends the step; `skip` ends it with nothing saved. A position is
+posted, never part of an address, and neither it nor a postcode is logged.
 
 Pairing gives the screen its internal name (its slug, which is its device id), puts it on the render pool's list and
 queues its first render. Its owner can give it a friendly name on its settings page.
@@ -439,10 +450,11 @@ uv run deptry .
 External APIs are mocked and Redis is fakeredis. The render queue's script tests also run against a real
 `redis-server` when one is installed. `node --test tests/browser/*.test.cjs` tests the pages' JavaScript.
 
-**Browser tests.** `npm run test:e2e` opens the pages a touchscreen's setup sends its owner's phone through in a real
+**Browser tests.** `npm run test:e2e` opens the broker's own pages in a touchscreen's setup on its owner's phone (the
+pairing page, the wait for the phone wizard, Spotify's answer, the Soloist key) in a real
 browser, at two phone sizes (`e2e/`, with Playwright; CI runs them as the Tests workflow's `e2e` job). Playwright
-starts the broker itself, on a fresh database with nothing outside reached (`scripts/e2e_server.py`), and each test
-plays its own touchscreen over the device API. `e2e/states.ts` lists every state of those pages, and each is checked
+starts the broker itself, on a fresh database with nothing outside reached (`scripts/e2e_server.py`, where the phone
+wizard is a one-page stand-in), and each test plays its own touchscreen over the device API. `e2e/states.ts` lists every state of those pages, and each is checked
 for its layout (`e2e/layout.ts`: nothing off centre, overlapping, wider than the phone or showing while hidden) and
 with axe for accessibility; the other specs tap through the pages as their scripts run. Locally they need Playwright's Chromium once:
 `npx playwright install chromium`. A failed run's report is in `e2e/playwright-report/` (`npx playwright show-report
