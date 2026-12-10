@@ -1,14 +1,15 @@
 """Test the look of the pages a touchscreen's setup sends its owner's phone through, and of no other page.
 
-The pairing page for a touchscreen's token, the wait for its wizard, the Spotify sign-in's answer, the Soloist key
-and "ready" look like the setup the touchscreen shows beside them (templates/touchscreen_base.html). The same pairing
-page for an e-paper screen, and the rest of the settings site, look as they always have (templates/base.html).
+The pairing page for a touchscreen's token, the wait for its wizard, the Spotify sign-in's answer, a Soloist key it
+already has and "ready" look like the setup the touchscreen shows beside them (templates/touchscreen_base.html). The
+same pairing page for an e-paper screen, and the rest of the settings site, look as they always have
+(templates/base.html).
 """
 
 import pytest
 
 from tests.routes.test_pairing_token import SCREEN_SECRET, token_for_secret
-from tests.routes.test_touchscreen_soloist import KEY, PAGE_URL, _code, _key, _paste
+from tests.routes.test_touchscreen_soloist import _save
 from tests.routes.test_touchscreen_spotify_sign_in import CALLBACK_URL
 from tests.routes.test_touchscreens import SECRET, _paired, _register
 
@@ -103,64 +104,31 @@ def test_the_spotify_sign_ins_answer_looks_like_the_setup(anonymous_client):
     assert _is_setup_look(_html(anonymous_client.get(CALLBACK_URL, query_string={"state": "none", "code": "x"})))
 
 
-def test_the_soloist_key_page_looks_like_the_setup_in_each_of_its_states(app, client, anonymous_client):
-    _paired(app, client)
-    _paste(anonymous_client, _code(client))  # the touchscreen's first key, which ends its setup
-    code = _code(client, "someone-else")
+def test_the_soloist_key_page_for_a_touchscreen_that_has_one_looks_like_the_setup(app, client):
+    device_id = _paired(app, client)
+    assert _save(client, device_id).status_code == 204
 
-    asked = _html(anonymous_client.get(PAGE_URL, query_string={"code": code}))
-    assert _is_setup_look(asked)
-    assert '<label for="api_key">API key</label>' in asked
-    assert f'<input type="hidden" name="code" value="{code}">' in asked
+    saved = _html(client.get(f"/device/{device_id}/soloist-key"))
 
-    assert _is_setup_look(_html(_paste(anonymous_client, code, "")))  # asked again
-
-    saved = _html(_paste(anonymous_client, code))
     assert _is_setup_look(saved)
-    assert "Your key is saved" in saved
+    assert "already has its key" in saved
     assert 'class="mark"' in saved
-
-    spent = _html(anonymous_client.get(PAGE_URL, query_string={"code": code}))
-    assert _is_setup_look(spent)
-    assert 'class="mark is-problem"' in spent
 
 
 def test_the_setup_pages_name_no_app(app, client, anonymous_client):
-    _paired(app, client)
+    device_id = _paired(app, client)
     pages = [
         client.get(f"/pair/add?t={token_for_secret(SECRET)}"),
         client.get("/device/setup"),
         client.get("/pair/done"),
         anonymous_client.get("/spotify/sign-in"),
-        anonymous_client.get(PAGE_URL, query_string={"code": _code(client)}),
     ]
+    # Once it has its key, which ends its setup.
+    assert _save(client, device_id).status_code == 204
+    pages.append(client.get(f"/device/{device_id}/soloist-key"))
 
     for page in pages:
         assert "max mix" not in _html(page).lower()
-
-
-# --- the Soloist key's Paste button ---------------------------------------------------------------
-
-
-def test_the_soloist_key_page_has_a_paste_button_that_cannot_send_the_form(app, client, anonymous_client):
-    _paired(app, client)
-
-    html = _html(anonymous_client.get(PAGE_URL, query_string={"code": _code(client)}))
-
-    # Hidden until its script finds a clipboard to read, so the page is whole without JavaScript.
-    assert '<button type="button" class="button" id="soloistPaste" hidden>Paste</button>' in html
-    # Under the box, over Save key, which it saves through.
-    assert html.index('id="api_key"') < html.index('id="soloistPaste"') < html.index('id="soloistSave"')
-    assert 'id="soloistPasteProblem" role="status" hidden' in html
-    assert '<script src="/static/soloist_paste.js"></script>' in html
-
-
-def test_a_key_is_saved_without_the_space_around_it(app, client, anonymous_client):
-    _paired(app, client)
-
-    assert _paste(anonymous_client, _code(client), f"  {KEY} \r\n").status_code == 303
-
-    assert _key(client).get_json()["api_key"] == KEY
 
 
 # --- every other page -----------------------------------------------------------------------------

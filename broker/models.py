@@ -57,9 +57,8 @@ class Device(Model):
 
     config: Mapped[DeviceConfig | None] = relationship(back_populates="device", cascade="all, delete-orphan")
     pairing_codes: Mapped[list[PairingCode]] = relationship(back_populates="device", cascade="all, delete-orphan")
-    # A touchscreen's people's Spotify Soloist API keys, and the codes they save them with (services/soloist.py).
-    soloist_keys: Mapped[list[SoloistKey]] = relationship(back_populates="device", cascade="all, delete-orphan")
-    soloist_codes: Mapped[list[SoloistCode]] = relationship(back_populates="device", cascade="all, delete-orphan")
+    # A touchscreen's one Spotify Soloist API key, its owner's (services/soloist.py).
+    soloist_key: Mapped[SoloistKey | None] = relationship(back_populates="device", cascade="all, delete-orphan")
     # Its people's Spotify sign-ins on their phones, until each is answered (services/spotify_sign_in.py).
     spotify_sign_ins: Mapped[list[SpotifySignIn]] = relationship(back_populates="device", cascade="all, delete-orphan")
     # A touchscreen's setup, once it has reported on it: the step it and its owner's phone both show
@@ -601,22 +600,20 @@ class NrkSession(Model):
 
 
 class SoloistKey(Model):
-    """The Spotify Soloist API key of one of a touchscreen's people, encrypted at rest (services/soloist.py).
+    """A touchscreen's Spotify Soloist API key, encrypted at rest (services/soloist.py).
 
-    Spotify has each person make their own key and not share it, and a touchscreen has several people on it, so a key
-    is kept for a touchscreen and a person. `person` is the touchscreen's own name for them (it uses their Spotify
-    id), which the broker reads nothing into. Soloist runs on the touchscreen's Pi and takes the key at every start,
-    so unlike the accounts' logins it leaves the broker: the touchscreen it was saved for is sent it (GET
+    One for each touchscreen: its owner's, which they paste on their phone in the setup wizard, and which its Soloist
+    plays with for each of its people. Soloist runs on the touchscreen's Pi and takes the key at every start, so
+    unlike the accounts' logins it leaves the broker: the touchscreen it was saved for is sent it (GET
     /api/devices/soloist/key), and nothing else is.
     """
 
     __tablename__ = "soloist_keys"
 
     device_id: Mapped[str] = mapped_column(ForeignKey("devices.device_id", ondelete="CASCADE"), primary_key=True)
-    person: Mapped[str] = mapped_column(String, primary_key=True)
     key_encrypted: Mapped[str] = mapped_column(String)
 
-    device: Mapped[Device] = relationship(back_populates="soloist_keys")
+    device: Mapped[Device] = relationship(back_populates="soloist_key")
 
     @property
     def key(self) -> str:
@@ -626,23 +623,6 @@ class SoloistKey(Model):
     @key.setter
     def key(self, plaintext: str) -> None:
         self.key_encrypted = encrypt(plaintext)
-
-
-class SoloistCode(Model):
-    """A code a touchscreen shows so one of its people can save their Soloist API key for it, until it expires.
-
-    Long and random, as it's opened as a link (/soloist), not typed. It names the touchscreen and the person the key
-    is for, so the page needs no login.
-    """
-
-    __tablename__ = "soloist_codes"
-
-    code: Mapped[str] = mapped_column(String, primary_key=True)
-    device_id: Mapped[str] = mapped_column(ForeignKey("devices.device_id", ondelete="CASCADE"), index=True)
-    person: Mapped[str] = mapped_column(String)
-    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
-
-    device: Mapped[Device] = relationship(back_populates="soloist_codes")
 
 
 class SpotifySignIn(Model):
@@ -687,6 +667,8 @@ class TouchscreenSetup(Model):
     # When the phone last came back from Spotify with a code, which the touchscreen then takes and exchanges: until
     # it has, the phone waits rather than sign in again.
     spotify_answered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Whether the touchscreen has taken that sign-in's code and exchanged it, as it reports: the `spotify` step's end.
+    spotify_signed_in: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     # The name its Soloist goes by in Spotify, and whether it has signed in, as the touchscreen reports them.
     soloist_device: Mapped[str | None] = mapped_column(String)
     soloist_signed_in: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))

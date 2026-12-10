@@ -1,0 +1,15 @@
+{# What a touchscreen's soloist-key code shows on its owner's phone (pages.soloist_key_page) when the touchscreen
+   already has its Soloist API key: nothing to paste, so the page says so and ends the visit, as pair_done.html does. #}
+{% extends "touchscreen_base.html" %}
+{% from "_touchscreen_marks.html" import tick %}
+
+{% block title %}Spotify Soloist key{% endblock %}
+{% block heading %}Spotify Soloist key{% endblock %}
+
+{% block content %}
+<div class="step">
+    {{ tick() }}
+    <h2 class="lead">Your touchscreen already has its key.</h2>
+    <p class="note">There is nothing to paste. You can close this page.</p>
+</div>
+{% endblock %}

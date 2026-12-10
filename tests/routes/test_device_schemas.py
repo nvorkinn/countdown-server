@@ -8,7 +8,7 @@ import pytest
 
 from broker.services.pair_throttle import MAX_REGISTRATION_LOCKOUT_SECONDS, REGISTRATIONS_PER_MINUTE, PairThrottle
 from tests.routes.test_podcasts import PROGRESS_URL
-from tests.routes.test_touchscreens import CONFIG_URL, TOUCHSCREEN, _auth, _paired, _register, _registered
+from tests.routes.test_touchscreens import CONFIG_URL, TOUCHSCREEN, _auth, _register, _registered
 
 REGISTRATION = TOUCHSCREEN["registration"]
 
@@ -75,23 +75,6 @@ def test_a_config_its_schema_refuses_is_a_400(app, client):
     assert set(response.get_json()) == {"error"}
 
 
-def test_a_soloist_code_for_a_person_its_schema_refuses_is_a_400(app, client):
-    _registered(app, client)
-    _refused(client.post("/api/devices/soloist/codes", json={"person": "a/b"}, headers=_auth()), "person")
-
-
-def test_a_soloist_code_ignores_what_else_is_sent(app, client):
-    _paired(app, client)
-    response = client.post("/api/devices/soloist/codes", json={"person": "ada", "colour": "red"}, headers=_auth())
-    assert response.status_code == 201
-
-
-def test_a_soloist_key_without_a_person_is_a_400(app, client):
-    _registered(app, client)
-    _refused(client.get("/api/devices/soloist/key", headers=_auth()), "person")
-    _refused(client.get("/api/devices/soloist/key?person=", headers=_auth()), "person")
-
-
 def test_a_spotify_sign_in_its_schema_refuses_is_a_400(app, client):
     _registered(app, client)
     _refused(client.post("/api/devices/spotify/sign-ins", json={}, headers=_auth()), "client_id")
@@ -128,7 +111,8 @@ def test_the_configs_schemas_are_in_the_docs(client):
     assert set(put["responses"]) >= {"200", "400", "403", "409"}
 
 
-def test_the_soloist_keys_query_is_in_the_docs(client):
-    operation = _operation(client, "/api/devices/soloist/key", "get")
-    assert [parameter["name"] for parameter in operation["parameters"] if parameter["in"] == "query"] == ["person"]
-    assert set(operation["responses"]) >= {"200", "400", "404", "409"}
+def test_the_soloist_key_routes_are_in_the_docs_with_no_query(client):
+    key = _operation(client, "/api/devices/soloist/key", "get")
+    assert not [parameter for parameter in key.get("parameters", []) if parameter["in"] == "query"]
+    assert set(key["responses"]) >= {"200", "404", "409"}
+    assert set(_operation(client, "/api/devices/soloist", "get")["responses"]) >= {"200", "409"}

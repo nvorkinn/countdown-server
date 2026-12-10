@@ -29,8 +29,9 @@ async function pass(ms) {
     }
 }
 
-// The page as the server made it for the state the wizard was in, and what the server answers each time it is asked.
-function page(state, server = () => answer({ state })) {
+// The page as the server made it for the state the wizard was in, what the server answers each time it is asked, and
+// what the wizard's address takes to open at one step alone, if anything.
+function page(state, server = () => answer({ state }), stepQuery = undefined) {
     const wait = { hidden: state !== "fetching" };
     const failed = { hidden: state !== "failed" };
     const none = { hidden: state !== "none" };
@@ -40,7 +41,7 @@ function page(state, server = () => answer({ state })) {
     const asked = [];
     vm.runInNewContext(source, {
         document: {
-            currentScript: { dataset: { statusUrl: STATUS_URL, state } },
+            currentScript: { dataset: { statusUrl: STATUS_URL, state, ...(stepQuery ? { stepQuery } : {}) } },
             getElementById: id => elements[id],
         },
         location,
@@ -97,6 +98,14 @@ test("an answer that the wizard is ready goes to it", async () => {
     // And that was the last question.
     await pass(10_000);
     assert.equal(asked.length, 1);
+});
+
+test("opened for one step alone, it goes to the wizard at that step", async () => {
+    const { location } = page("fetching", () => answer(READY), "&step=soloist_key");
+
+    await pass(1_500);
+
+    assert.equal(location.replaced, `${WIZARD_URL}&step=soloist_key`);
 });
 
 test("while the wizard is still fetched it asks again every second and a half", async () => {

@@ -1,7 +1,8 @@
 {# The wait for a touchscreen's phone wizard (pages.phone_setup): the-max-mix's own pages for the version the touchscreen
    runs, which the server fetches the first time a phone needs them (services/wizard_bundles.py). The page asks how
    that stands until it can go there; a fetch that failed says so, with a button to try again. A touchscreen that
-   sent no version a release has (`none`) has no wizard to wait for, and is to be updated. #}
+   sent no version a release has (`none`) has no wizard to wait for, and is to be updated. Opened for the wizard's
+   Soloist key step alone (pages.soloist_key_page), `step_query` is what the wizard's address takes to open there. #}
 {% extends "touchscreen_base.html" %}
 {% from "_touchscreen_marks.html" import cross %}
 
@@ -31,5 +32,6 @@
 {#- wizard_wait.js asks how the wizard stands while it is being fetched, goes to it once it is there, and has Try
     again fetch it once more. It is told where to ask and how the wizard stood when this page was made. #}
 <script src="{{ url_for('static', filename='wizard_wait.js') }}"
-        data-status-url="{{ url_for('pages.wizard_status', device_id=device_id) }}" data-state="{{ state }}"></script>
+        data-status-url="{{ url_for('pages.wizard_status', device_id=device_id) }}" data-state="{{ state }}"
+        {%- if step_query %} data-step-query="{{ step_query }}"{% endif %}></script>
 {% endblock %}

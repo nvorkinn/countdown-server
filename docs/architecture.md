@@ -92,8 +92,7 @@ broker to trust them. The broker has no user table: the Pocket ID user id is sto
 | **Glowmarkt password** | the owner, on the account page | `glowmarkt_credentials`, encrypted | Never leaves the broker's image: the glow provider signs in with it. |
 | **NRK session** | radio.nrk.no's cookies (the `Cookie` request header), which the owner copies from a browser signed in there and pastes on `/account/nrk` | `nrk_sessions`, encrypted | NRK has no sign-in for other apps, and its own asks a Turnstile check only its page passes. Keeps the cookies and the access token they renew (`_auth/web/session/token/refresh`), used by the NRK provider and the touchscreen's podcast routes; never sent to a device, the browser or a log. |
 | **Parcel API key** | the owner, on the account page | `parcel_keys`, encrypted | From the owner's own Parcel Premium account (web.parcelapp.net). Read through `services/parcel_key.get_parcel_api_key`; never sent to the browser or logged. |
-| **Soloist API key** | one of a touchscreen's people, on `/soloist` | `soloist_keys`, encrypted, by touchscreen and person | Each person's own, from their Spotify for Developers dashboard. The one saved key that leaves the broker: `GET /api/devices/soloist/key` sends it (`no-store`, never to a web page) to the touchscreen it was saved for, which starts Spotify Soloist with it for them. Never shown on the site or logged. Dropped when the touchscreen changes hands; only revoking it in the dashboard ends it. |
-| **Soloist key code** | `POST /api/devices/soloist/codes`, by a paired touchscreen | `soloist_codes` | 32 hex digits, 10 minutes, one use. In the link a person opens to paste their key (`/soloist`, public): it names the touchscreen and the person. |
+| **Soloist API key** | a touchscreen's owner, in the phone wizard's key step (`POST /device/<id>/setup/api/soloist-key`) | `soloist_keys`, encrypted, one for each touchscreen | The owner's own, from their Spotify for Developers dashboard; the touchscreen's Soloist plays with it for each of its people. The one saved key that leaves the broker: `GET /api/devices/soloist/key` sends it (`no-store`, never to a web page) to the touchscreen it was saved for, which starts Spotify Soloist with it. A new one replaces it. Never shown on the site or logged. Dropped when the touchscreen changes hands; only revoking it in the dashboard ends it. |
 | **`MATRIX_AS_TOKEN`** | operator | OpenBao (`broker.env`, dev only), and the homeserver's appservice registration | The tablet clips' application service token: with it the broker acts as any `@kiosk-*` Matrix user and its bot `@clips-bot`. Never sent to a device or logged. Unset, clips are off. |
 | **`MATRIX_HS_TOKEN`** | operator | OpenBao (`broker.env`, dev only), and the registration | Required by the registration; unused, as the registration has no URL for the homeserver to push to. |
 | **Tailscale OAuth client** | operator, in Tailscale's admin console (scope `auth_keys`, tag `tag:kiosk`) | OpenBao (`broker.env`): `TAILSCALE_OAUTH_CLIENT_ID` and `TAILSCALE_OAUTH_CLIENT_SECRET` | Makes auth keys for the admin's tailnet (`broker/clients/tailscale.py`). Only ever sent to Tailscale; never sent to a device or logged. Unset, no keys are made. |
@@ -219,7 +218,7 @@ frames from the broker: the pairing screen is one of them.
 
 ### A touchscreen: on to its phone wizard
 
-A touchscreen's setup goes on after pairing, on the same phone: Spotify, its first person's Soloist key, where it is,
+A touchscreen's setup goes on after pairing, on the same phone: Spotify, its Soloist key (its owner's), where it is,
 Bluetooth. Those pages are the **phone wizard**, a single-page app that belongs to the-max-mix, not to the broker, so
 that the phone and the touchscreen always run the same version of the setup. Each release of the-max-mix publishes it
 as `wizard-<tag>.tar.gz`, with a GitHub build attestation; the broker fetches a version's bundle the first time a
@@ -280,7 +279,9 @@ sequenceDiagram
 - **The wizard calls the broker same-origin**, with the owner's login: `GET /api/devices/setup?device_id=` for where
   the setup stands, and `/device/<id>/setup/api/...` to act (`broker/routes/setup_api.py`). Its POSTs are JSON and
   only from this site's own pages, so another site can't act for someone signed in. `/device/<id>/setup` stays the one
-  address everything returns to (Spotify's callback, the Soloist key's page), and sends the phone back to the wizard.
+  address everything returns to (Spotify's callback), and sends the phone back to the wizard. A set-up touchscreen with
+  no Soloist key shows a code to `/device/<id>/soloist-key`, which sends the phone to the wizard's key step alone
+  (`&step=soloist_key`).
 - **What those calls take and answer is the store contract's**, as the screens' API is: countdown-api's `store.yaml`
   (the paths under `/device/{device_id}/setup/` and the `Setup…` schemas), with an example of each in its fixture
   `setup_wizard.json`. The broker's routes are declared with the contract's models and the wizard is written against

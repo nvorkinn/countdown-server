@@ -20,7 +20,7 @@ const STAGES = [
     "paired",
     // Back from Spotify: the phone waits while the touchscreen takes Spotify's code.
     "spotify_wait",
-    // The touchscreen has asked for its person's Soloist key.
+    // The touchscreen has taken Spotify's code and said so: its Soloist key comes next.
     "soloist_key",
     // The key is saved, and the touchscreen's Soloist is waiting to be picked in Spotify.
     "soloist_sign_in",
@@ -122,14 +122,9 @@ export class Touchscreen {
         return `/spotify/sign-in?id=${(await response.json()).id}`;
     }
 
-    /** Ask for a code for its person's Soloist key; return the address of the page the key is pasted at. */
-    async soloistKeyPage(): Promise<string> {
-        const response = await this.request.post("/api/devices/soloist/codes", {
-            data: CONTRACT.soloist_code_request,
-            headers: this.auth,
-        });
-        expect(response.status()).toBe(201);
-        return `/soloist?code=${(await response.json()).code}`;
+    /** Where the code it shows when it has no Soloist key sends its owner's phone (pages.soloist_key_page). */
+    get soloistKeyUrl(): string {
+        return `/device/${this.deviceId}/soloist-key`;
     }
 
     /**
@@ -146,20 +141,18 @@ export class Touchscreen {
                 expect((await this.request.get(url)).ok()).toBe(true);
             },
             async () => {
-                // The touchscreen takes Spotify's code, then asks for its person's key.
+                // The touchscreen takes Spotify's code, exchanges it, and says it has.
                 const signIn = (await this.status()).spotify_sign_in?.id;
                 const taken = await this.request.get(`/api/devices/spotify/sign-ins/${signIn}`, {
                     headers: this.auth,
                 });
                 expect(taken.ok()).toBe(true);
-                this.keyPage = await this.soloistKeyPage();
+                await this.report(CONTRACT.setup_spotify_report);
             },
             async () => {
-                const code = new URL(this.keyPage, "http://broker").searchParams.get("code") ?? "";
-                const saved = await this.request.post("/soloist", {
-                    form: { code, api_key: CONTRACT.soloist_key.api_key },
-                });
-                expect(saved.ok()).toBe(true);
+                // The owner pastes its Soloist key in the phone's wizard.
+                const saved = await this.wizardApi("soloist-key", CONTRACT.soloist_key);
+                expect(saved.status()).toBe(204);
                 if (speaker) await this.report({ soloist_device: speaker });
             },
             () => this.report({ soloist_signed_in: true }),
@@ -172,9 +165,6 @@ export class Touchscreen {
             await steps[this.stage]?.();
         }
     }
-
-    /** The page its person's Soloist key is pasted at, once its setup has reached `soloist_key`. */
-    keyPage = "";
 }
 
 export const test = base.extend<{ touchscreen: Touchscreen }>({

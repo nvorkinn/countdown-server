@@ -5,8 +5,9 @@ from this site with the owner's login. It reads where the setup stands from GET 
 (routes/devices.py) and acts through these, each at the step it belongs to (services/touchscreen_setup.py):
 
 - `spotify`: where to send the phone to sign the touchscreen's first person in to Spotify.
-- `soloist-key`: that person's Soloist API key, saved against the code the touchscreen asked for. The phone never
-  sees the code, and the key is never logged or shown again.
+- `soloist-key`: the touchscreen's one Soloist API key, its owner's, saved over any it had (services/soloist.py). At
+  the `soloist_key` step and after the setup alike: a set-up touchscreen with no key sends its owner's phone to the
+  wizard's key step alone (pages.soloist_key_page). The key is never logged or shown again.
 - `location/...`: where the touchscreen is. The postcodes nearest the phone (`near`), the stations and bus stops near
   a postcode (`postcode`), the save (`save`) and the skip.
 
@@ -173,22 +174,20 @@ def spotify() -> ResponseReturnValue:
 @require_paired_user
 @_own_post
 @spec.validate(
-    json=SoloistKeyBody, resp=Schemas(HTTP_204=None, HTTP_400=ErrorBody, HTTP_409=SetupError, HTTP_422=SetupError)
+    json=SoloistKeyBody, resp=Schemas(HTTP_204=None, HTTP_400=ErrorBody, HTTP_404=ErrorBody, HTTP_422=SetupError)
 )
 def soloist_key() -> ResponseReturnValue:
-    """Save the Soloist API key of the person the touchscreen last asked for one for.
+    """Save the touchscreen's one Soloist API key, over any it had.
 
-    Against the code the touchscreen asked for, which the phone never sees. 204 once saved; 422 `invalid` for an
-    empty or overlong key, the code unspent; 409 `spent` with no code open (the touchscreen asks for another).
+    At any step, and after the setup: it is how the owner gives a set-up touchscreen with no key a new one. 204 once
+    saved; 422 `invalid` for an empty or overlong key; 404 for an e-paper screen, which has no key.
     """
+    if not soloist.is_paired_touchscreen(db.session.get_one(Device, g.device_id)):
+        return jsonify(error="not found"), 404
     key = parsed_json(SoloistKeyBody).api_key.strip()
-    code = touchscreen_setup.open_code(g.device_id)
-    if code is None:
-        return _error("spent", 409)
     if not key or len(key) > soloist.MAX_KEY:
         return _error("invalid", 422)
-    if soloist.save(code, key) is None:
-        return _error("spent", 409)
+    soloist.save(g.device_id, key)
     return "", 204
 
 
