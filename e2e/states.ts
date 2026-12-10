@@ -1,10 +1,10 @@
 // Every state of the broker's own pages in a touchscreen's setup on its owner's phone (the pairing page, the wait for
-// its phone wizard, Spotify's answer, the Soloist key's page and the end), and how a test gets a page there. The
+// its phone wizard, Spotify's answer, a Soloist key it already has and the end), and how a test gets a page there. The
 // wizard's own pages are the-max-mix's, and tested there.
 // The layout and accessibility tests each run over all of them, so a new state is one entry here.
 import { randomUUID } from "node:crypto";
 import type { BrowserContext, Page } from "@playwright/test";
-import { CONTRACT, expect, type Touchscreen } from "./wizard";
+import { expect, type Touchscreen } from "./wizard";
 
 /** Open a state in a test's page, and wait until the page is whole: its stylesheets in, its pictures drawn. */
 export async function openState(state: State, opening: Opening): Promise<void> {
@@ -109,36 +109,15 @@ export const STATES: State[] = [
         },
     },
 
-    // --- the Soloist key (soloist.html) ---
-    {
-        name: "soloist-key",
-        open: async ({ page, touchscreen }) => {
-            await touchscreen.reach("soloist_key");
-            await page.goto(touchscreen.keyPage);
-            await expect(page.getByRole("button", { name: "Paste" })).toBeVisible();
-        },
-    },
-    {
-        name: "soloist-key-not-one",
-        open: async ({ page, touchscreen }) => {
-            await touchscreen.reach("soloist_key");
-            await page.goto(touchscreen.keyPage);
-            await page.getByLabel("API key").fill("   ");
-            await page.getByRole("button", { name: "Save key" }).click();
-            await expect(page.getByRole("alert")).toHaveText("Paste the key from your dashboard.");
-        },
-    },
-    { name: "soloist-key-link-expired", fits: true, open: ({ page }) => page.goto("/soloist?code=not-a-code") },
+    // --- a Soloist key it already has (soloist_key_saved.html) ---
     {
         name: "soloist-key-saved",
         fits: true,
         open: async ({ page, touchscreen }) => {
-            // After its setup, for another key: the page says it is saved rather than going on with the setup.
+            // After its setup, which saved its key: the code it shows for a key finds it has one.
             await touchscreen.reach("done");
-            await page.goto(await touchscreen.soloistKeyPage());
-            await page.getByLabel("API key").fill(CONTRACT.soloist_key.api_key);
-            await page.getByRole("button", { name: "Save key" }).click();
-            await expect(page.getByText("Your key is saved")).toBeVisible();
+            await page.goto(touchscreen.soloistKeyUrl);
+            await expect(page.getByText("Your touchscreen already has its key.")).toBeVisible();
         },
     },
 

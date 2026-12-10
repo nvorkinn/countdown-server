@@ -71,12 +71,10 @@ def test_sign_up_is_public_but_adding_a_screen_is_not():
 
 def test_only_sign_up_about_the_touchscreens_people_pages_and_static_files_skip_the_login():
     labels = _labels("countdown-server")
-    # /soloist is where one of a touchscreen's people pastes their Soloist key, and /spotify/sign-in where their phone
-    # signs them in to Spotify: the household has no accounts, and the code in the link is what lets them in
-    # (broker/routes/soloist_page.py, broker/routes/spotify_sign_in_page.py).
+    # /spotify/sign-in is where one of a touchscreen's people's phone signs them in to Spotify: the household has no
+    # accounts, and the code in the link is what lets them in (broker/routes/spotify_sign_in_page.py).
     assert labels["caddy_0.@public.path"].split() == [
         "/about",
-        "/soloist",
         "/spotify/sign-in",
         "/spotify/sign-in/callback",
         "/static/*",

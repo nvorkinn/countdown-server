@@ -28,6 +28,9 @@ the account's link (GET /spotify/token); the refresh token and the app's secret 
 A touchscreen's people sign in to Spotify on their phones (POST /spotify/sign-ins, GET /spotify/sign-ins/<id>,
 services/spotify_sign_in.py): the touchscreen shows a code to scan and is handed Spotify's code once the phone is back.
 
+A paired touchscreen has one Spotify Soloist API key, its owner's, pasted in the phone wizard: it asks whether it has
+one (GET /soloist) and for the key itself when it starts Soloist (GET /soloist/key, services/soloist.py).
+
 A paired touchscreen joins the admin's tailnet with an auth key made for it (POST /tailscale/key,
 clients/tailscale.py): the OAuth client the keys are made with stays here.
 
@@ -57,9 +60,7 @@ from countdown_api.models import (
     SetupReport,
     SetupStatus,
     SoloistApiKey,
-    SoloistKeyCode,
-    SoloistKeyCodeRequest,
-    SoloistKeys,
+    SoloistKeyStatus,
     SpotifyAccessToken,
     SpotifySignIn,
     SpotifySignInRequest,
@@ -70,12 +71,12 @@ from countdown_api.models import (
 )
 from cryptography.fernet import InvalidToken
 from flask import Blueprint, Response, after_this_request, current_app, jsonify, request
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import ConfigDict, RootModel
 from redis import RedisError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from broker.api_docs import ErrorBody, parsed_json, parsed_query, spec
+from broker.api_docs import ErrorBody, parsed_json, spec
 from broker.api_docs import Response as Answers
 from broker.auth import hash_secret, require_device_auth, require_device_or_owner, with_retry_after
 from broker.clients import nrk, spotify, telegram
@@ -137,12 +138,6 @@ class Registration(DeviceRegistration):
     name: str | None = None
 
 
-class SoloistCodeRequest(SoloistKeyCodeRequest):
-    """The contract's SoloistKeyCodeRequest, but anything else sent with the person is ignored."""
-
-    model_config = ConfigDict(extra="ignore")
-
-
 class StrictSetupReport(SetupReport):
     """The contract's SetupReport, strictly: "yes" is not true, as the contract's booleans go."""
 
@@ -153,12 +148,6 @@ class StrictProgressReport(PodcastProgressReport):
     """The contract's PodcastProgressReport, strictly: the position is a number, not "12"."""
 
     model_config = ConfigDict(strict=True)
-
-
-class SoloistKeyQuery(BaseModel):
-    """Whose Soloist API key getSoloistKey answers: the person, as the touchscreen named them for their code."""
-
-    person: str = Field(min_length=1)
 
 
 def _throttled(view: Callable[..., ResponseReturnValue]) -> Callable[..., ResponseReturnValue]:
@@ -503,82 +492,48 @@ def spotify_token(device_id: str) -> ResponseReturnValue:
 
 
 def _soloist_touchscreen(device_id: str) -> ResponseReturnValue | None:
-    """Return the 409 for a device that has no people with Soloist keys: one not paired yet, or an e-paper screen."""
+    """Return the 409 for a device that has no Soloist key: one not paired yet, or an e-paper screen."""
     if soloist.is_paired_touchscreen(db.session.get_one(Device, device_id)):
         return None
-    return jsonify(error="only a paired touchscreen has Soloist API keys"), 409
+    return jsonify(error="only a paired touchscreen has a Soloist API key"), 409
 
 
-@bp.post("/soloist/codes")
+@bp.get("/soloist")
 @require_device_auth
-@spec.validate(json=SoloistCodeRequest, resp=Answers(HTTP_201=SoloistKeyCode, HTTP_400=ErrorBody, HTTP_409=ErrorBody))
-def create_soloist_key_code(device_id: str) -> ResponseReturnValue:
-    """Answer a paired touchscreen a code one of its people saves their Soloist API key with (SoloistKeyCode).
+@spec.validate(resp=Answers(HTTP_200=SoloistKeyStatus, HTTP_409=ErrorBody))
+def soloist_key_status(device_id: str) -> ResponseReturnValue:
+    """Answer a paired touchscreen whether it has its Soloist API key saved (SoloistKeyStatus), and never the key.
 
-    The touchscreen names the person (`person`, a name of its own) and shows the code as a link to /soloist, which
-    they open on their phone. Ten minutes, one use; a new one replaces theirs that wasn't used. 400 without a person
-    it can name, and 409 for a device no one has paired yet or an e-paper screen.
-    """
-    if (refusal := _soloist_touchscreen(device_id)) is not None:
-        return refusal
-    code, expires_in = soloist.issue_code(device_id, parsed_json(SoloistCodeRequest).person)
-    return SoloistKeyCode(code=code, expires_in=expires_in).model_dump(mode="json"), 201
-
-
-@bp.get("/soloist/keys")
-@require_device_auth
-@spec.validate(resp=Answers(HTTP_200=SoloistKeys, HTTP_409=ErrorBody))
-def list_soloist_keys(device_id: str) -> ResponseReturnValue:
-    """Answer a paired touchscreen which of its people have a Soloist API key saved (SoloistKeys), and never a key.
-
-    So it sees a code it showed has been used. 409 for a device no one has paired yet or an e-paper screen.
-    """
-    if (refusal := _soloist_touchscreen(device_id)) is not None:
-        return refusal
-    return SoloistKeys(people=soloist.people(device_id)).model_dump(mode="json"), 200
-
-
-@bp.delete("/soloist/keys/<person>")
-@require_device_auth
-@spec.validate(resp=Answers(HTTP_204=None, HTTP_409=ErrorBody))
-def delete_soloist_key(device_id: str, person: str) -> ResponseReturnValue:
-    """Forget the Soloist API key saved for one of a paired touchscreen's people, and their unused code.
-
-    As when the touchscreen removes them from its own list. 204 whether or not they had one, and 409 for a device no
-    one has paired yet or an e-paper screen.
-    """
-    if (refusal := _soloist_touchscreen(device_id)) is not None:
-        return refusal
-    soloist.remove(device_id, person)
-    return "", 204
-
-
-@bp.get("/soloist/key")
-@require_device_auth
-@spec.validate(
-    query=SoloistKeyQuery,
-    resp=Answers(HTTP_200=SoloistApiKey, HTTP_400=ErrorBody, HTTP_404=ErrorBody, HTTP_409=ErrorBody),
-)
-def soloist_key(device_id: str) -> ResponseReturnValue:
-    """Answer a paired touchscreen the Soloist API key saved for one of its people (SoloistApiKey), to start Soloist.
-
-    The one route that sends a saved key: Soloist runs on the touchscreen's Pi and takes it at every start. `person`
-    names whose, as the touchscreen named them for their code. A touchscreen is only ever sent keys saved for it
-    (services/soloist.py), so a device anyone registers gets no one else's. Never cached (no-store), never logged, and
-    never answered to a web page (broker/cors.py). 400 without a person, 404 when they have no key, and 409 for a
+    So its page can skip asking for one, or show the code to the owner's soloist-key page when it has none. 409 for a
     device no one has paired yet or an e-paper screen.
     """
     if (refusal := _soloist_touchscreen(device_id)) is not None:
         return refusal
-    saved = soloist.key_of(device_id, parsed_query(SoloistKeyQuery).person)
+    return SoloistKeyStatus(saved=soloist.has_key(device_id)).model_dump(mode="json"), 200
+
+
+@bp.get("/soloist/key")
+@require_device_auth
+@spec.validate(resp=Answers(HTTP_200=SoloistApiKey, HTTP_404=ErrorBody, HTTP_409=ErrorBody))
+def soloist_key(device_id: str) -> ResponseReturnValue:
+    """Answer a paired touchscreen its Soloist API key (SoloistApiKey), to start Soloist with for each of its people.
+
+    The one route that sends a saved key: Soloist runs on the touchscreen's Pi and takes it at every start. A
+    touchscreen is only ever sent the key saved for it (services/soloist.py), so a device anyone registers gets no one
+    else's. Never cached (no-store), never logged, and never answered to a web page (broker/cors.py). 404 when it has
+    no key, and 409 for a device no one has paired yet or an e-paper screen.
+    """
+    if (refusal := _soloist_touchscreen(device_id)) is not None:
+        return refusal
+    saved = soloist.key_of(device_id)
     if saved is None:
-        return jsonify(error="no Soloist API key saved for them"), 404
+        return jsonify(error="no Soloist API key saved"), 404
     try:
         key = saved.key
     except InvalidToken:
-        # CREDENTIAL_ENCRYPTION_KEY changed since it was saved: as good as none, until they paste it again.
+        # CREDENTIAL_ENCRYPTION_KEY changed since it was saved: as good as none, until the owner pastes it again.
         current_app.logger.warning("A saved Soloist API key won't decrypt; it has to be saved again")
-        return jsonify(error="no Soloist API key saved for them"), 404
+        return jsonify(error="no Soloist API key saved"), 404
     return SoloistApiKey(api_key=key).model_dump(mode="json"), 200, {"Cache-Control": "no-store"}
 
 

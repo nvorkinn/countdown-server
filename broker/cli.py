@@ -113,7 +113,7 @@ def owner(device_id: str, user: str) -> None:
     previous = device.owner
     device.owner = user
     if previous != user:
-        # Its people's Soloist keys were saved for its last owner's household.
+        # Its Soloist key was its last owner's.
         soloist.forget(device)
     if device.paired_at is None:
         device.paired_at = datetime.now(UTC)

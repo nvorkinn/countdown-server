@@ -17,8 +17,7 @@ erDiagram
     devices }o..o| github_tokens : "owner's developer panel"
     devices }o..o| parcel_keys : "owner's parcel notices"
     devices }o..o| nrk_sessions : "owner's NRK podcasts"
-    devices ||--o{ soloist_keys : "its people's Soloist keys"
-    devices ||--o{ soloist_codes : "codes to save them with"
+    devices ||--o| soloist_keys : "a touchscreen's Soloist key"
     devices ||--o| touchscreen_setups : "a touchscreen's setup"
     devices }o..o| screen_defaults : "owner's settings for new screens"
     devices |o..o{ clips : "a touchscreen's inbox (no FK)"
@@ -121,19 +120,13 @@ erDiagram
     }
     soloist_keys {
         string device_id PK "the touchscreen"
-        string person PK "its own name for them"
         string key_encrypted
-    }
-    soloist_codes {
-        string code PK
-        string device_id FK
-        string person
-        datetime expires_at
     }
     touchscreen_setups {
         string device_id PK "the touchscreen"
         string spotify_code_challenge "with its client id and scope"
         datetime spotify_answered_at
+        boolean spotify_signed_in
         string soloist_device
         boolean soloist_signed_in
         datetime location_done_at
@@ -187,9 +180,8 @@ erDiagram
 | `github_tokens` | developer panel token | Encrypted. |
 | `parcel_keys` | parcel notices Parcel API key | Encrypted. |
 | `nrk_sessions` | linked NRK account | radio.nrk.no's session (`services/nrk_session.py`): its cookies (the `Cookie` header a signed-in browser sends), pasted on `/account/nrk`, and an access token, both encrypted, the token's expiry and NRK's id for the person. The token is renewed with the cookies before it expires, by the NRK provider and the touchscreen's podcast routes; a session NRK refuses to renew is deleted. |
-| `soloist_keys` | touchscreen and person | A person's own Spotify Soloist API key, encrypted, sent only to the touchscreen it was saved for. `person` is the touchscreen's name for them. |
-| `soloist_codes` | live code | A touchscreen's code for one of its people to save their key with: 10 minutes, one use. Lapsed codes are swept whenever a new one is issued. |
-| `touchscreen_setups` | touchscreen that has reported on its setup | What a touchscreen's setup needs kept, so that it and its owner's phone show the same step (`services/touchscreen_setup.py`): the PKCE challenge of its first Spotify sign-in (never the verifier), what the touchscreen reports (its Soloist's name and sign-in, its phone paired, finished) and what the phone's wizard did (back from Spotify, location saved or skipped). Made by its first report, before it is paired; reset when it changes hands. |
+| `soloist_keys` | touchscreen with a key | Its one Spotify Soloist API key, its owner's, encrypted, sent only to the touchscreen it was saved for. A new one replaces it; dropped when the touchscreen changes hands. |
+| `touchscreen_setups` | touchscreen that has reported on its setup | What a touchscreen's setup needs kept, so that it and its owner's phone show the same step (`services/touchscreen_setup.py`): the PKCE challenge of its first Spotify sign-in (never the verifier), what the touchscreen reports (its Spotify sign-in done, its Soloist's name and sign-in, its phone paired, finished) and what the phone's wizard did (back from Spotify, location saved or skipped). Made by its first report, before it is paired; reset when it changes hands. |
 | `clip_kiosks` | touchscreen with a Matrix user | `@kiosk-<device id>`, which the broker made on the homeserver as the clips' application service (`services/clips.py`), and the display name last set on it, so a renamed touchscreen's is set again. |
 | `clip_rooms` | pair of touchscreens that have sent each other a clip | The unencrypted Matrix room their clips go through, made by the first to send. |
 | `clips` | clip and recipient | A row in a touchscreen's inbox: the homeserver keeps the file (`mxc`) and the message (`event_id`). A delete only sets `deleted_at`; every 15 minutes `clips.purge` redacts the message of each deleted or week-old row (`redacted_at`), has the file deleted once no row that's kept has it, and drops the rows. |

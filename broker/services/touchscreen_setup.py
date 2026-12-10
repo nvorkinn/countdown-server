@@ -13,9 +13,10 @@ these not done:
 1. `account`: someone owns it.
 2. `spotify`: its first person has signed in to Spotify on the phone. The broker makes the sign-in from the reported
    challenge when the phone gets there (`sign_in_for_phone`), so the phone doesn't wait for the touchscreen to ask. The
-   touchscreen takes Spotify's code, exchanges it with its verifier, and asks for that person's Soloist key code,
+   touchscreen takes Spotify's code, exchanges it with its verifier, and reports that it has (`spotify_signed_in`),
    which is what says this step is done.
-3. `soloist_key`: they have pasted their Soloist API key.
+3. `soloist_key`: the touchscreen has its one Soloist API key, which the owner pastes on the phone
+   (services/soloist.py). One that already has a key skips it.
 4. `soloist_sign_in`: its Soloist has signed in, which the touchscreen reports.
 5. `location`: the owner has said on the phone where it is, or skipped that (`location_done`).
 6. `presence`: the phone is paired over Bluetooth, which the touchscreen reports.
@@ -26,15 +27,15 @@ from datetime import UTC, datetime, timedelta
 
 from countdown_api.models import SetupReport, SetupStatus, SetupStep
 from countdown_api.models import SpotifySignIn as SignInAnswer
-from sqlalchemy import exists, select
+from sqlalchemy import select
 
 from broker.db import db
-from broker.models import Device, SoloistCode, SoloistKey, SpotifySignIn, TouchscreenSetup
-from broker.services import spotify_sign_in
+from broker.models import Device, SpotifySignIn, TouchscreenSetup
+from broker.services import soloist, spotify_sign_in
 from broker.services.soloist import is_paired_touchscreen
 
-# How long the phone waits, back from Spotify, for the touchscreen to take the code and ask for its person's Soloist
-# key code: a few seconds as a rule. Past it something went wrong on the touchscreen, and the phone signs in again.
+# How long the phone waits, back from Spotify, for the touchscreen to take the code and report it has signed in: a few
+# seconds as a rule. Past it something went wrong on the touchscreen, and the phone signs in again.
 ANSWER_WAIT = timedelta(seconds=60)
 
 
@@ -47,14 +48,14 @@ def in_setup(device_id: str) -> bool:
     """Whether the touchscreen is still being set up.
 
     One that reports on its setup is until it says it has finished. One that has reported nothing (yet) is while
-    someone owns it and nobody on it has a Soloist key.
+    someone owns it and it has no Soloist key.
     """
     device = db.session.get(Device, device_id)
     if device is None or not is_paired_touchscreen(device):
         return False
     if device.setup is not None:
         return device.setup.finished_at is None
-    return not _has_key(device_id)
+    return not soloist.has_key(device_id)
 
 
 def report(device: Device, reported: SetupReport) -> None:
@@ -70,6 +71,8 @@ def report(device: Device, reported: SetupReport) -> None:
         setup.spotify_client_id = reported.spotify.client_id
         setup.spotify_code_challenge = reported.spotify.code_challenge
         setup.spotify_scope = reported.spotify.scope
+    if "spotify_signed_in" in sent and reported.spotify_signed_in is not None:
+        setup.spotify_signed_in = reported.spotify_signed_in
     if "soloist_device" in sent and reported.soloist_device is not None:
         setup.soloist_device = reported.soloist_device
     if "soloist_signed_in" in sent and reported.soloist_signed_in is not None:
@@ -119,10 +122,9 @@ def step_of(device: Device) -> SetupStep:  # noqa: PLR0911 -- a return per step
         return "done"
     if not is_paired_touchscreen(device):
         return "account"
-    has_key = _has_key(device.device_id)
-    if not has_key and _open_code(device.device_id) is None:
+    if not setup.spotify_signed_in:
         return "spotify"
-    if not has_key:
+    if not soloist.has_key(device.device_id):
         return "soloist_key"
     if not setup.soloist_signed_in:
         return "soloist_sign_in"
@@ -174,11 +176,6 @@ def location_done(device_id: str) -> None:
         db.session.commit()
 
 
-def open_code(device_id: str) -> str | None:
-    """Return the Soloist key code the touchscreen last asked for that can still be used, for the phone to open."""
-    return _open_code(device_id)
-
-
 def forget(device: Device) -> None:
     """Start the setup of a touchscreen that changes hands over (not committed): what it reported was its last owner's.
 
@@ -188,23 +185,11 @@ def forget(device: Device) -> None:
     if setup is None:
         return
     setup.spotify_answered_at = None
+    setup.spotify_signed_in = False
     setup.soloist_signed_in = False
     setup.location_done_at = None
     setup.phone_paired = False
     setup.finished_at = None
-
-
-def _has_key(device_id: str) -> bool:
-    return bool(db.session.scalar(select(exists().where(SoloistKey.device_id == device_id))))
-
-
-def _open_code(device_id: str) -> str | None:
-    return db.session.scalar(
-        select(SoloistCode.code)
-        .where(SoloistCode.device_id == device_id, SoloistCode.expires_at >= datetime.now(UTC))
-        .order_by(SoloistCode.expires_at.desc())
-        .limit(1)
-    )
 
 
 def _open_sign_in(device_id: str, *, unanswered: bool) -> SpotifySignIn | None:

@@ -28,7 +28,7 @@ from sqlalchemy import delete
 from broker.db import db
 from broker.models import Device, SpotifySignIn
 
-# As long as a Soloist key code: time to pick up a phone and sign in.
+# As long as a pairing code: time to pick up a phone and sign in.
 TTL = timedelta(minutes=10)
 # 16 random bytes as hex, the contract's SpotifySignInId.
 ID_BYTES = 16

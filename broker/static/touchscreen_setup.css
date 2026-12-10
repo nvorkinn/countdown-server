@@ -1,7 +1,7 @@
 /* The pages a touchscreen's setup sends its owner's phone through (templates/touchscreen_base.html): the pairing page
-   for its token, the wait for its wizard, the Spotify sign-in's answer, the Soloist key and "ready". They look like the
-   setup the touchscreen itself is showing beside them (dark, green, large and round), not like the settings site; the
-   colours are the touchscreen app's own. One centred column, made for a phone. */
+   for its token, the wait for its wizard, the Spotify sign-in's answer, a Soloist key it already has and "ready". They
+   look like the setup the touchscreen itself is showing beside them (dark, green, large and round), not like the
+   settings site; the colours are the touchscreen app's own. One centred column, made for a phone. */
 :root {
     --page: #090e1f;
     --surface: #101a33;

@@ -95,26 +95,24 @@ It plays its owner's Spotify itself (the Max Mix's Web Playback SDK), with the S
 secret never leave the broker. `404` means the account hasn't linked Spotify, and `403` that the link predates
 touchscreens and lacks their scopes: the Account page then asks to reconnect it.
 
-**Spotify Soloist keys.** Soloist runs on the touchscreen's Pi and takes an API key at every start. Spotify has each
-person make their own key and not share it, and a touchscreen has several people on it, so the broker keeps a key for
-each of a touchscreen's people (`broker/services/soloist.py`). The household has no accounts here: the touchscreen
-names its people itself (`person`, their Spotify id).
+**Spotify Soloist key.** Soloist runs on the touchscreen's Pi and takes an API key at every start. A touchscreen has
+one key, its owner's, which its Soloist plays with for each of its people (`broker/services/soloist.py`). The owner
+makes it in their Spotify for Developers dashboard and pastes it on their phone, in the phone wizard's key step
+(`POST /device/<id>/setup/api/soloist-key`, below): during the setup, or after it from the code the touchscreen shows
+when it has none, which opens **`/device/<id>/soloist-key`** behind the login. That page sends the phone to the
+wizard's key step alone (`/wizard/<tag>/?device=<id>&step=soloist_key`), waiting for the wizard as the setup does, or
+says the touchscreen already has a key. A new key replaces the one it had. The key is stored encrypted and never
+shown again.
 
-- **`POST /api/devices/soloist/codes`** `{"person"}` answers a code (`SoloistKeyCode`: 32 hex digits, ten minutes, one
-  use), which the touchscreen shows as a link to the settings site's **`/soloist?code=`**.
-- **`/soloist`** is public: the person opens it on their phone and pastes their key, with no login. The code says
-  which touchscreen and person it is for. The key is stored encrypted and never shown again.
-- **`GET /api/devices/soloist/keys`** answers which people have a key saved (`SoloistKeys`), never a key, so the
-  touchscreen sees a code has been used.
-- **`GET /api/devices/soloist/key?person=`** answers that person's key (`SoloistApiKey`), the one saved key the broker
-  sends out. `Cache-Control: no-store`, and never answered to a web page, the touchscreen's own included (no CORS
-  headers, broker/cors.py): its local service asks for it, not its page. `404` with none saved.
-- **`DELETE /api/devices/soloist/keys/{person}`** forgets a person's key, as when the touchscreen removes them.
+- **`GET /api/devices/soloist`** answers whether the touchscreen has its key saved (`SoloistKeyStatus`), never the
+  key.
+- **`GET /api/devices/soloist/key`** answers the key (`SoloistApiKey`), the one saved key the broker sends out.
+  `Cache-Control: no-store`, and never answered to a web page, the touchscreen's own included (no CORS headers,
+  broker/cors.py): its local service asks for it, not its page. `404` with none saved.
 
-A touchscreen is only ever sent keys that were saved for it, so a device anyone registers gets no one else's. All
-five are a `409` for a device that isn't a paired touchscreen. A touchscreen that changes hands or is unpaired loses
-its keys. A key the touchscreen was already sent it still has: its person revokes it in their Spotify for Developers
-dashboard.
+A touchscreen is only ever sent the key saved for it, so a device anyone registers gets no one else's. Both are a
+`409` for a device that isn't a paired touchscreen. A touchscreen that changes hands or is unpaired loses its key. A
+key the touchscreen was already sent it still has: its owner revokes it in their Spotify for Developers dashboard.
 
 A paired touchscreen joins the admin's tailnet by itself, so the admin can reach it for maintenance wherever it lives:
 
@@ -248,7 +246,8 @@ no `ADMIN_GROUP` set no one is an admin.
 Every browser page needs a Pocket ID login as a member of the group `countdown`. Caddy forward-auths the request to
 Tinyauth, which sets the `Remote-*` headers (`Remote-User`, `Remote-Email`, `Remote-Name`, `Remote-Groups`, `Remote-Sub`)
 that the broker trusts (so it is reachable only from the `edge` network, and Caddy strips those headers from every
-incoming request). The sign-up page (`/pair`), the page for a Soloist key (`/soloist`, let in by its code) and the device endpoints stay public; `/pair/add` and `/pair/token` need the login.
+incoming request). The sign-up page (`/pair`), the Spotify sign-in's pages (`/spotify/sign-in`, let in by the code in
+its link) and the device endpoints stay public; `/pair/add` and `/pair/token` need the login.
 
 - **By token (the normal way).** After Wi-Fi setup the screen sends its owner's browser to `/pair?t=<token>` (or
   `/pair#<token>`), where the token is `sha256("pairing:" + sha256hex(secret))`. The page waits, polling
@@ -293,15 +292,18 @@ Pocket ID sends them back to `/device/<id>/setup`.
 
 The broker's own pages in that setup look like the setup the touchscreen is showing, not like the rest of the site
 (`templates/touchscreen_base.html`, `static/touchscreen_setup.css`): `/pair/add?t=` when the token is a registered
-touchscreen's, the wait at `/device/<id>/setup`, `/spotify/sign-in`, `/soloist` and `/pair/done`. The pairing page is
-the site's own for anything else (an e-paper screen's token, one no screen has registered with yet, a code).
+touchscreen's, the wait at `/device/<id>/setup`, `/spotify/sign-in`, `/device/<id>/soloist-key` and `/pair/done`. The
+pairing page is the site's own for anything else (an e-paper screen's token, one no screen has registered with yet, a
+code).
 
 The touchscreen reports on its own setup, so that the wizard and its own screen show the same step
 (`services/touchscreen_setup.py`). It reports with `PUT /api/devices/setup`, first as soon as it has registered, with
-the PKCE challenge of its first person's Spotify sign-in, and later that its Soloist has signed in, that its phone is
-paired over Bluetooth, and that it has finished. The broker works the step out from those and from what it knows itself,
-and answers it to both at `GET /api/devices/setup` (the phone with its owner's login and `?device_id=`). The touchscreen
-still exchanges Spotify's code itself, with a verifier that never leaves it.
+the PKCE challenge of its first person's Spotify sign-in, and later that it has exchanged that sign-in's code (which
+ends the Spotify step), that its Soloist has signed in, that its phone is paired over Bluetooth, and that it has
+finished. The Soloist key step is the touchscreen having its key, so one that already has one skips it. The broker
+works the step out from those and from what it knows itself, and answers it to both at `GET /api/devices/setup` (the
+phone with its owner's login and `?device_id=`). The touchscreen still exchanges Spotify's code itself, with a verifier
+that never leaves it.
 
 The wizard acts through its API, `/device/<id>/setup/api/...` (`broker/routes/setup_api.py`): JSON, with the owner's
 login, for a touchscreen of theirs, and only from this site's own pages. What each call takes and answers is the store
@@ -309,8 +311,8 @@ contract's, which the-max-mix's wizard is written against too: countdown-api's `
 `/device/{device_id}/setup/`, which include the waiting page's `setup/wizard`, and the `Setup…` schemas), with an
 example of each in its fixture `setup_wizard.json`. The routes are declared with the contract's models, and their tests
 check the answers against those examples, so the bodies are described there and not here. What the calls are for: `spotify`
-answers where to sign in (a sign-in made from the reported challenge); `soloist-key` saves the person's key against the
-code the touchscreen asked for, which the phone never sees; and `location/...` is where the touchscreen is. There the
+answers where to sign in (a sign-in made from the reported challenge); `soloist-key` saves the touchscreen's one key,
+over any it had, during the setup or after it; and `location/...` is where the touchscreen is. There the
 phone posts the position its browser found (`near`) for the UK postcodes nearest, or in the US the ZIP code it is in
 and then the nearest, never an office building's; or the owner types a UK or Norwegian postcode, or a US ZIP code
 (`postcode`), which answers where it is and the Tube stations and bus stops near it, or in New York its subway
@@ -462,7 +464,7 @@ External APIs are mocked and Redis is fakeredis. The render queue's script tests
 `redis-server` when one is installed. `node --test tests/browser/*.test.cjs` tests the pages' JavaScript.
 
 **Browser tests.** `npm run test:e2e` opens the broker's own pages in a touchscreen's setup on its owner's phone (the
-pairing page, the wait for the phone wizard, Spotify's answer, the Soloist key) in a real
+pairing page, the wait for the phone wizard, Spotify's answer, a Soloist key it already has) in a real
 browser, at two phone sizes (`e2e/`, with Playwright; CI runs them as the Tests workflow's `e2e` job). Playwright
 starts the broker itself, on a fresh database with nothing outside reached (`scripts/e2e_server.py`, where the phone
 wizard is a one-page stand-in), and each test plays its own touchscreen over the device API. `e2e/states.ts` lists every state of those pages, and each is checked
