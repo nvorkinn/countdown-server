@@ -646,7 +646,7 @@ def create_spotify_sign_in(device_id: str) -> ResponseReturnValue:
     asked = parsed_json(SpotifySignInRequest)
     redirect_uri = spotify_sign_in.callback_uri()
     started = spotify_sign_in.start(
-        device, asked.client_id, asked.code_challenge, asked.scope, redirect_uri, someone_new=asked.someone_new
+        device, asked.client_id, asked.code_challenge, asked.scope, redirect_uri, someone_new=asked.someone_new is True
     )
     answer = SpotifySignIn(
         id=started.id, redirect_uri=redirect_uri, expires_in=int(spotify_sign_in.TTL.total_seconds())
