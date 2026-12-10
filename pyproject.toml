@@ -49,8 +49,9 @@ dev = [
     "pytest-timeout",
     # Unused, missing and transitive dependencies (see [tool.deptry]).
     "deptry",
-    # lua: the render queue's script (services/render_jobs.py) runs in fakeredis too.
-    "fakeredis[lua]",
+    # Without its lua extra (lupa, which has no wheel for this Python on CI's runners and takes minutes to build): the
+    # render queue's script (services/render_jobs.py) is a stand-in there (tests/fake_store.py).
+    "fakeredis",
     "responses",
     # uv.lock pins these two like everything else; the pre-commit hooks run them from there.
     "ruff",

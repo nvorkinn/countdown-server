@@ -44,13 +44,14 @@ jobs:
         with:
           filters: |
             # The broker's pages, the tests that open them, the server Playwright starts (which builds on the dev
-            # server), and what installs either side.
+            # server, whose Redis is tests/fake_store.py), and what installs either side.
             e2e:
               - '.github/workflows/tests.yml'
               - 'broker/**'
               - 'e2e/**'
               - 'scripts/e2e_server.py'
               - 'scripts/dev_server.py'
+              - 'tests/fake_store.py'
               - 'package.json'
               - 'package-lock.json'
               - 'pyproject.toml'

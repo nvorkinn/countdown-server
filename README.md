@@ -460,8 +460,10 @@ uv run deptry .
 
 `uv run pre-commit install` runs the same checks on each commit, for the files it changes.
 
-External APIs are mocked and Redis is fakeredis. The render queue's script tests also run against a real
-`redis-server` when one is installed. `node --test tests/browser/*.test.cjs` tests the pages' JavaScript.
+External APIs are mocked and Redis is fakeredis, which runs no Lua: there the render queue's script is a stand-in in
+Python (`tests/fake_store.py`). The script itself is tested against a real `redis-server` when one is installed (CI
+has one; `brew install redis` locally), and the stand-in by the same tests. `node --test tests/browser/*.test.cjs`
+tests the pages' JavaScript.
 
 **Browser tests.** `npm run test:e2e` opens the broker's own pages in a touchscreen's setup on its owner's phone (the
 pairing page, the wait for the phone wizard, Spotify's answer, a Soloist key it already has) in a real

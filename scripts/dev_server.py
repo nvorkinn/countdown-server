@@ -31,6 +31,7 @@ from broker.models import Device
 from broker.routes.pages import _write_subscriptions_to_redis
 from broker.services import assignments, config_store, registration
 from broker.services.registration import Screen
+from tests.fake_store import FakeStore
 
 if TYPE_CHECKING:
     from flask import Flask
@@ -79,7 +80,8 @@ def make_app(port: int, environment: str = "dev") -> Flask:
 
     app = create_app()
     server = fakeredis.FakeServer()
-    app.extensions["redis"] = fakeredis.FakeRedis(server=server, decode_responses=True)
+    # fakeredis runs no Lua: FakeStore has the render queue's enqueue script as a stand-in.
+    app.extensions["redis"] = FakeStore(server=server, decode_responses=True)
     app.extensions["redis_bytes"] = fakeredis.FakeRedis(server=server)
     return app
 

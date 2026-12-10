@@ -18,6 +18,7 @@ from countdown_api import fixtures
 from broker.db import db
 from broker.models import Device, DeviceConfig, PairingCode, RendererAssignment
 from broker.services import assignments, config_store, pairing, pairing_key, render_jobs, render_screens
+from tests.fake_store import FakeStore
 
 FIXTURE = fixtures.load("render_screens.json")
 SCREENS = FIXTURE["key"]
@@ -25,8 +26,8 @@ SCREENS = FIXTURE["key"]
 
 @pytest.fixture
 def store(app):
-    """Make the broker's Redis one fakeredis (with Lua, for the render jobs), and return it."""
-    client = fakeredis.FakeRedis(decode_responses=True)
+    """Make the broker's Redis one fakeredis (which knows the enqueue script, for the render jobs), and return it."""
+    client = FakeStore(decode_responses=True)
     app.extensions["redis"] = client
     return client
 
