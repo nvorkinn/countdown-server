@@ -122,13 +122,21 @@ def test_pairing_by_token_needs_the_login_proxy_header(anonymous_client, registe
 
 def test_the_pairing_page_carries_the_token_script_and_a_code_fallback(client):
     page = client.get("/pair/add").get_data(as_text=True)
-    assert "location.hash" in page
+    # The script takes a token from the link's fragment (tests/browser/pair.test.cjs); the query had neither.
+    assert '<script src="/static/pair.js" data-token="" data-code=""' in page
     assert 'name="code"' in page
 
 
 def test_the_pairing_page_passes_on_a_query_token(client):
     token = token_for_secret()
-    assert token in client.get(f"/pair/add?t={token}").get_data(as_text=True)
+    assert f'data-token="{token}" data-code=""' in client.get(f"/pair/add?t={token}").get_data(as_text=True)
+
+
+def test_the_pairing_page_passes_on_a_query_code(client):
+    page = client.get("/pair/add?code=abc234").get_data(as_text=True)
+    # To its script, which sends the form it is filled into.
+    assert 'data-token="" data-code="ABC234"' in page
+    assert 'value="ABC234"' in page
 
 
 def test_devices_registered_without_a_token_column_value_cannot_be_paired_by_token(app, client, register_device):
@@ -173,8 +181,9 @@ def test_the_done_page_ends_the_visit_with_no_way_on_to_the_settings(client, reg
     assert "/account" not in html
 
 
-def test_the_pairing_page_sends_a_touchscreen_on_through_its_setup(client):
+def test_the_pairing_page_tells_its_script_where_to_pair_and_where_to_go_on_to(client):
     html = client.get(f"/pair/add?t={token_for_secret()}").get_data(as_text=True)
 
-    # To the setup of the screen it has just paired, by its id, and not of whichever the person paired last.
-    assert '"/device/" + encodeURIComponent(body.device_id) + "/setup"' in html
+    # The script goes on to the setup of the touchscreen it has just paired, by its id, under the settings' address,
+    # and not of whichever the person paired last (tests/browser/pair.test.cjs).
+    assert 'data-pair-url="/pair/token" data-settings-url="/device"></script>' in html

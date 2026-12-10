@@ -164,14 +164,15 @@ def test_an_e_paper_screen_keeps_no_version(app, client, register_device):
     assert client.get(f"/device/{device_id}/setup").headers["Location"] == "/pair/done"
 
 
-def test_the_pairing_page_sends_the_version_with_the_token_and_with_a_typed_code(app, client):
+def test_the_pairing_page_has_what_its_script_sends_the_version_with(app, client):
     _registered(app, client)
 
-    link = f"/pair/add?v={VERSION.replace('+', '%2B')}&t={token_for_secret(SECRET)}"
-    html = client.get(link).get_data(as_text=True)
+    token = token_for_secret(SECRET)
+    html = client.get(f"/pair/add?v={VERSION.replace('+', '%2B')}&t={token}").get_data(as_text=True)
 
-    assert 'new URLSearchParams(location.search).get("v")' in html
-    assert "{token: token, version: version}" in html
+    # The script reads ?v= from the link itself, and sends it with the token and, through the form's hidden field,
+    # with a typed code (tests/browser/pair.test.cjs).
+    assert f'<script src="/static/pair.js" data-token="{token}"' in html
     assert '<input type="hidden" name="version" id="code-version" value="">' in html
 
 
@@ -208,7 +209,9 @@ def test_without_it_the_fetch_starts_once_and_the_page_waits(app, client, fetche
     assert "/static/touchscreen_setup.css" in html
     assert '<div class="step" id="wizardWait">' in html
     assert '<div class="step" id="wizardFailed" hidden>' in html
-    assert f'"/device/{device_id}/setup/wizard"' in html
+    # Its script (tests/browser/wizard_wait.test.cjs) asks how the fetch stands, as it was still fetching.
+    assert '<script src="/static/wizard_wait.js"' in html
+    assert f'data-status-url="/device/{device_id}/setup/wizard" data-state="fetching"></script>' in html
     # Asked again, by the page or by a second phone, it is the same fetch.
     assert _state(client, device_id) == FETCHING
     assert client.get(f"/device/{device_id}/setup").status_code == 200
@@ -236,6 +239,7 @@ def test_a_fetch_that_failed_says_so_until_the_phone_tries_again(app, client, mo
     assert '<div class="step" id="wizardFailed">' in html
     assert '<div class="step" id="wizardWait" hidden>' in html
     assert "Try again" in html
+    assert 'data-state="failed"></script>' in html
     # Neither the page's questions nor a reload fetch it again: only the button does.
     assert _state(client, device_id) == FAILED
     assert client.get(f"/device/{device_id}/setup").status_code == 200
@@ -267,6 +271,7 @@ def test_a_touchscreen_that_sent_no_version_is_to_be_updated(app, client, fetche
     assert "Your touchscreen needs an update." in html
     assert "scan the code on its screen again" in html
     assert '<div class="step" id="wizardWait" hidden>' in html
+    assert 'data-state="none"></script>' in html
     assert _state(client, device_id) == NONE
     assert _state(client, device_id, "POST") == NONE
     assert fetches == []
