@@ -37,6 +37,7 @@ from broker.providers.loop import SUB_CHANGED, next_tick, read_only_app
 from broker.services import render_jobs
 from broker.services.render_jobs import JOBS, SCREENS, queued_key
 from tests.conftest import account_of
+from tests.fake_store import FakeStore
 
 FIXTURE = fixtures.load("developer.json")
 FETCHED_AT = datetime.fromisoformat(FIXTURE["fetched_at"]).timestamp()
@@ -51,7 +52,7 @@ IDLE_GITHUB = GITHUB | {"releases": []}
 
 @pytest.fixture
 def store():
-    return fakeredis.FakeRedis(decode_responses=True)
+    return FakeStore(decode_responses=True)
 
 
 @pytest.fixture

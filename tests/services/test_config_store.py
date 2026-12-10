@@ -7,7 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import fakeredis
 import pytest
 import redis
 from countdown_api import fixtures
@@ -18,6 +17,7 @@ from broker.db import db
 from broker.models import Device, DeviceConfig, GitHubToken, GlowmarktCredentials, ParcelKey, SpotifyToken
 from broker.services import clips, config_store, pairing, render_jobs
 from tests.conftest import account_of
+from tests.fake_store import FakeStore
 
 ROOT = Path(__file__).parent.parent.parent
 # The stored shape, which countdown's renderer reads: both repositories' tests read this file.
@@ -27,7 +27,7 @@ FIXTURE = fixtures.load("config_store.json")
 @pytest.fixture
 def store(app):
     """Give the app a fake Redis that behaves like the real one (pub/sub too), and return it."""
-    client = fakeredis.FakeRedis(decode_responses=True)
+    client = FakeStore(decode_responses=True)
     app.extensions["redis"] = client
     return client
 

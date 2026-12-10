@@ -2,8 +2,9 @@
 
 The script is the store contract's (countdown_api.scripts.ENQUEUE), which countdown's render pool runs too; the
 contract's render_queue.json pins its SHA1, keys and TTL, and countdown's tests check their side against that file.
-It runs on fakeredis's Lua and, where marked, on a redis-server of the tests' own when one is installed (CI installs
-it). Who queues: here a config save, a code issued and a code spent; the developer provider in
+fakeredis runs no Lua, so there the script is its stand-in in Python (tests/fake_store.py); the script itself runs,
+where marked, on a redis-server of the tests' own when one is installed (CI installs it), and the stand-in is held to
+the same answers. Who queues: here a config save, a code issued and a code spent; the developer provider in
 tests/providers/test_developer_provider.py.
 """
 
@@ -25,6 +26,7 @@ from broker.db import db
 from broker.models import Device
 from broker.services import assignments, config_store, pairing, pairing_key, render_jobs, render_screens
 from broker.services.render_jobs import JOBS, QUEUED_TTL_MS, SCREENS, enqueue, queued_key
+from tests.fake_store import FakeStore
 
 SHARED = fixtures.load("render_queue.json")
 DEVICE = SHARED["device_id"]
@@ -34,7 +36,7 @@ OTHER = "0f9e8d7c6b5a"
 @pytest.fixture
 def pool():
     """Return a pool where the pool renders screens a, b and a1b2c3d4e5f6 (as the broker lists them)."""
-    pool = fakeredis.FakeRedis(decode_responses=True)
+    pool = FakeStore(decode_responses=True)
     pool.hset(SCREENS, mapping={"a": "screen-a", "b": "screen-b", "a1b2c3d4e5f6": "screen-c"})
     return pool
 
@@ -146,22 +148,32 @@ def redis_server():
     process.wait(5)
 
 
+@pytest.fixture
+def real_redis(redis_server):
+    """Return a client decoding values as text, as the broker's does, on the real Redis (emptied)."""
+    client = redis.Redis(port=redis_server, password="pw", decode_responses=True)
+    client.flushall()
+    _pool(client, DEVICE, OTHER)
+    return client
+
+
 @pytest.fixture(params=["fakeredis", "redis-server"])
 def redis_client(request):
-    """Return a client decoding values as text, as the broker's does, on fakeredis or on the real Redis (emptied)."""
-    if request.param == "fakeredis":
-        client = fakeredis.FakeRedis(decode_responses=True)
-    else:
-        client = redis.Redis(port=request.getfixturevalue("redis_server"), password="pw", decode_responses=True)
-        client.flushall()
+    """Return a client decoding values as text, on fakeredis (the script's stand-in) or on the real Redis.
+
+    Both get the same tests, which is what holds the stand-in to the script.
+    """
+    if request.param == "redis-server":
+        return request.getfixturevalue("real_redis")
+    client = FakeStore(decode_responses=True)
     _pool(client, DEVICE, OTHER)
     return client
 
 
 @pytest.fixture
 def store(app):
-    """Make the broker's Redis one fakeredis with Lua, and return it."""
-    client = fakeredis.FakeRedis(decode_responses=True)
+    """Make the broker's Redis one fakeredis that knows the enqueue script, and return it."""
+    client = FakeStore(decode_responses=True)
     app.extensions["redis"] = client
     return client
 
@@ -200,10 +212,24 @@ def test_the_keys_and_ttl_are_the_pools():
     assert SHARED["queued_ttl_ms"] == render_jobs.QUEUED_TTL_MS
 
 
-def test_redis_knows_the_script_by_the_fixtures_sha1(redis_client):
-    render_jobs.enqueue(redis_client, [DEVICE])
+def test_redis_knows_the_script_by_the_fixtures_sha1(real_redis):
+    # The real Redis only: fakeredis is never sent the script.
+    render_jobs.enqueue(real_redis, [DEVICE])
 
-    assert redis_client.script_exists(SHARED["enqueue_sha1"]) == [True]
+    assert real_redis.script_exists(SHARED["enqueue_sha1"]) == [True]
+
+
+def test_the_stand_in_is_the_enqueue_script_and_no_other():
+    store = FakeStore(decode_responses=True)
+
+    with pytest.raises(NotImplementedError):
+        store.register_script("return 1")
+
+    # Outside a pipeline too, as redis-py's Script is called.
+    script = store.register_script(scripts.ENQUEUE.source)
+    keys, args = [render_jobs.queued_key(DEVICE), render_jobs.JOBS], [DEVICE, render_jobs.QUEUED_TTL_MS]
+    assert [script(keys=keys, args=args), script(keys=keys, args=args)] == [1, 0]
+    assert store.lrange(render_jobs.JOBS, 0, -1) == [DEVICE]
 
 
 def test_enqueue_queues_the_screen_and_flags_it(redis_client):

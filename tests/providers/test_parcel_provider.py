@@ -8,7 +8,6 @@ import json
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
-import fakeredis
 import pytest
 import requests
 import responses
@@ -31,6 +30,7 @@ from broker.providers.parcel import (
 )
 from broker.services import render_jobs
 from broker.services.render_jobs import JOBS, SCREENS
+from tests.fake_store import FakeStore
 
 FIXTURE = fixtures.load("parcels.json")
 DEVICE = FIXTURE["device_id"]
@@ -67,7 +67,7 @@ class FakeParcel:
 
 @pytest.fixture
 def store():
-    return fakeredis.FakeRedis(decode_responses=True)
+    return FakeStore(decode_responses=True)
 
 
 @pytest.fixture

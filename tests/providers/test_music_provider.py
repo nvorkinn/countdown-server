@@ -40,6 +40,7 @@ from broker.providers.music import (
 from broker.services import render_jobs
 from broker.services.render_jobs import JOBS, SCREENS, queued_key
 from tests.conftest import account_of, apple_song
+from tests.fake_store import FakeStore
 
 PLAYER = fixtures.load("music_player.json")
 TOP = fixtures.load("music_top.json")
@@ -116,7 +117,7 @@ def server():
 
 @pytest.fixture
 def store(server):
-    return fakeredis.FakeRedis(server=server, decode_responses=True)
+    return FakeStore(server=server, decode_responses=True)
 
 
 @pytest.fixture
