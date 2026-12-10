@@ -36,17 +36,6 @@ NEAR_RESULTS = 20
 SEARCH_RESULTS = 15
 # How many of a bus stop's lines its subtitle names before "(+n more)".
 SUBTITLE_LINES = 6
-# Metro Rail's lines' colours, (background, text), by letter, as Metro paints them (its rail GTFS's routes.txt).
-LINE_COLOURS = {
-    "A": ("#0072BC", "#FFFFFF"),
-    "B": ("#EB131B", "#FFFFFF"),
-    "C": ("#58A738", "#FFFFFF"),
-    "D": ("#A05DA5", "#FFFFFF"),
-    "E": ("#FDB913", "#000000"),
-    "K": ("#E56DB1", "#000000"),
-}
-# A line Metro hasn't a colour for here: its grey.
-FALLBACK_COLOURS = ("#808183", "#FFFFFF")
 # The way a bus stop's buses leave it, as Metro writes it on its stops ("NB") and in full.
 HEADINGS = {"N": ("NB", "Northbound"), "E": ("EB", "Eastbound"), "S": ("SB", "Southbound"), "W": ("WB", "Westbound")}
 
@@ -209,8 +198,3 @@ def stops_near(latitude: float, longitude: float) -> list[dict[str, Any]]:
     bus = _within(network.bus, latitude, longitude, NEAR_BUS_METRES)[: NEAR_RESULTS - len(rail)]
     nearest = sorted(rail + bus, key=lambda pair: pair[0])
     return [_result(stop) | {"distance": metres} for metres, stop in nearest]
-
-
-def line_colours(letter: str) -> tuple[str, str]:
-    """Return a Metro Rail line's colours as Metro paints it, (background, text); grey for one it doesn't know."""
-    return LINE_COLOURS.get(letter, FALLBACK_COLOURS)

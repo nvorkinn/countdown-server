@@ -143,12 +143,6 @@ def test_a_saved_stop_resolves_for_the_settings_page(metro):
     assert lametro.resolve_stop("LAMETRO:rail:999S") is None
 
 
-def test_a_rail_line_has_metros_colours(metro):
-    assert lametro.line_colours("A") == ("#0072BC", "#FFFFFF")
-    assert lametro.line_colours("E") == ("#FDB913", "#000000")
-    assert lametro.line_colours("Z") == lametro.FALLBACK_COLOURS
-
-
 def test_without_the_data_there_are_no_stops(app, tmp_path):
     app.config["GEODATA_DIR"] = str(tmp_path)
     with app.app_context():

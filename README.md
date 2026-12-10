@@ -304,15 +304,22 @@ and answers it to both at `GET /api/devices/setup` (the phone with its owner's l
 still exchanges Spotify's code itself, with a verifier that never leaves it.
 
 The wizard acts through its API, `/device/<id>/setup/api/...` (`broker/routes/setup_api.py`): JSON, with the owner's
-login, for a touchscreen of theirs, and only from this site's own pages. `spotify` answers where to sign in (a sign-in
-made from the reported challenge); `soloist-key` saves the person's key against the code the touchscreen asked for,
-which the phone never sees; and `location/...` is where the touchscreen is. There the phone posts the position its
-browser found (`near`) for the UK postcodes nearest, or in the US the ZIP code it is in and then the nearest, never an
-office building's; or the owner types a UK or Norwegian postcode, or a US ZIP code (`postcode`), which answers the Tube
-stations and bus stops near it, or in New York its subway stations, or in Los Angeles LA Metro's rail stations and bus
-stops. The save (`save`) sets the touchscreen's notice board (the postcode), its weather (the town at the postcode's
-position) and its arrivals (the stops picked), and ends the step; `skip` ends it with nothing saved. A position is
-posted, never part of an address, and neither it nor a postcode is logged.
+login, for a touchscreen of theirs, and only from this site's own pages. What each call takes and answers is the store
+contract's, which the-max-mix's wizard is written against too: countdown-api's `store.yaml` (the paths under
+`/device/{device_id}/setup/`, which include the waiting page's `setup/wizard`, and the `Setup…` schemas), with an
+example of each in its fixture `setup_wizard.json`. The routes are declared with the contract's models, and their tests
+check the answers against those examples, so the bodies are described there and not here. What the calls are for: `spotify`
+answers where to sign in (a sign-in made from the reported challenge); `soloist-key` saves the person's key against the
+code the touchscreen asked for, which the phone never sees; and `location/...` is where the touchscreen is. There the
+phone posts the position its browser found (`near`) for the UK postcodes nearest, or in the US the ZIP code it is in
+and then the nearest, never an office building's; or the owner types a UK or Norwegian postcode, or a US ZIP code
+(`postcode`), which answers where it is and the Tube stations and bus stops near it, or in New York its subway
+stations, or in Los Angeles LA Metro's rail stations and bus stops. Those answers are the data as the kiosk's own
+routes answer it (`POST /api/postcodes/near`, `GET /api/postcodes/lookup`, `GET /api/stops/near`); drawing it (a
+line's colours, a distance, whether a postcode is called a ZIP code) is the wizard's. The save (`save`) sets the
+touchscreen's notice board (the postcode), its weather (the town at the postcode's position) and its arrivals (the
+stops picked), and ends the step; `skip` ends it with nothing saved. A position is posted, never part of an address,
+and neither it nor a postcode is logged.
 
 Pairing gives the screen its internal name (its slug, which is its device id), puts it on the render pool's list and
 queues its first render. Its owner can give it a friendly name on its settings page.

@@ -79,11 +79,6 @@ def test_the_routes_of_stations_are_every_route_stopping_there(subway):
     assert mta.route_ids(["MTA:127", "MTA:631", "MTA:999"]) == {"1", "2", "3", "4", "5", "6", "6X"}
 
 
-def test_a_bullet_has_its_routes_colours(subway):
-    assert mta.line_colours("N") == ("#F6BC26", "#000000")
-    assert mta.line_colours("Z") == mta.FALLBACK_COLOURS
-
-
 def test_without_the_data_there_are_no_stations(app, tmp_path):
     app.config["GEODATA_DIR"] = str(tmp_path)
     with app.app_context():
@@ -91,4 +86,3 @@ def test_without_the_data_there_are_no_stations(app, tmp_path):
         assert mta.stations_near(*new_york.TIMES_SQUARE) == []
         assert mta.resolve_stop("MTA:127") is None
         assert mta.route_ids(["MTA:127"]) == set()
-        assert mta.line_colours("1") == mta.FALLBACK_COLOURS

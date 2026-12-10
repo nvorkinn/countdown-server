@@ -7,7 +7,8 @@ its API (/device/<id>/setup/api/..., test_touchscreen_setup_api.py has the locat
 
 from datetime import UTC, datetime, timedelta
 
-from countdown_api.models import SetupStatus
+from countdown_api import fixtures
+from countdown_api.models import SetupError, SetupSoloistKeyRequest, SetupSpotifyTarget, SetupStatus
 from sqlalchemy import delete
 
 from broker.db import db
@@ -21,6 +22,8 @@ from tests.routes.test_touchscreens import TOUCHSCREEN, _auth, _registered
 SETUP_URL = "/api/devices/setup"
 START = TOUCHSCREEN["setup_start"]
 DEVICE_NAME = TOUCHSCREEN["setup_soloist_report"]["soloist_device"]
+# The contract's examples of what the phone wizard's API takes and answers.
+WIZARD = fixtures.load("setup_wizard.json")
 
 
 def _report(client, body):
@@ -63,12 +66,25 @@ def _api(client, device_id, path, body=None):
 
 def _to_spotify(client, device_id):
     """Have the phone's wizard ask where to sign in at the Spotify step; return the id of the sign-in it is sent to."""
-    response = _api(client, device_id, "spotify")
+    response = _api(client, device_id, "spotify", WIZARD["empty"])
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+    # The contract's SetupSpotifyTarget, as its example: the address of a sign-in on this site, as a path.
+    answer, example = response.get_json(), WIZARD["spotify_target"]
+    SetupSpotifyTarget.model_validate(answer)
+    assert answer.keys() == example.keys()
     prefix = "/spotify/sign-in?id="
-    assert response.get_json()["url"].startswith(prefix)
-    return response.get_json()["url"].removeprefix(prefix)
+    assert example["url"].startswith(prefix)
+    assert answer["url"].startswith(prefix)
+    assert len(answer["url"]) == len(example["url"])
+    return answer["url"].removeprefix(prefix)
+
+
+def _refused(response, error):
+    """Whether the wizard's call was refused as the contract's example of the error: its status and its SetupError."""
+    example = WIZARD["errors"][error]
+    SetupError.model_validate(response.get_json())
+    return (response.status_code, response.get_json()) == (example["status"], example["body"])
 
 
 def _skip(client, device_id):
@@ -208,8 +224,8 @@ def test_the_whole_setup_runs_in_step_from_pairing_to_done(app, client, anonymou
     # is saved against that code without the phone ever seeing it.
     client.post(CODES_URL, json={"person": PERSON}, headers=_auth())
     assert _status(client).step == "soloist_key"
-    assert _api(client, device_id, "spotify").status_code == 409
-    assert _api(client, device_id, "soloist-key", {"api_key": ""}).status_code == 422
+    assert _refused(_api(client, device_id, "spotify"), "not_at_step")
+    assert _refused(_api(client, device_id, "soloist-key", {"api_key": ""}), "invalid")
     assert _api(client, device_id, "soloist-key", {"api_key": f" {KEY}\n"}).status_code == 204
     assert client.get(KEY_URL, query_string={"person": PERSON}, headers=_auth()).get_json()["api_key"] == KEY
 
@@ -289,7 +305,8 @@ def test_the_phone_waits_while_the_touchscreen_has_reported_no_challenge(app, cl
 
     waiting = _api(client, device_id, "spotify")
 
-    assert (waiting.status_code, waiting.get_json()) == (200, {"url": None})
+    assert (waiting.status_code, waiting.get_json()) == (200, WIZARD["spotify_waiting"])
+    SetupSpotifyTarget.model_validate(waiting.get_json())
     assert _status(client) == SetupStatus(step="spotify")
     # Once it has, the phone goes on.
     _report(client, START)
@@ -412,18 +429,25 @@ def test_forgetting_a_touchscreen_takes_its_setup_with_it(app, client):
 def test_a_key_from_the_wizard_needs_a_code_the_touchscreen_asked_for(app, client, anonymous_client):
     device_id = _following(app, client)
 
+    # The contract's example of what the wizard sends: the key as pasted.
+    body = WIZARD["soloist_key"]
+    SetupSoloistKeyRequest.model_validate(body)
+
     # No code yet: nothing to save a key against.
-    spent = _api(client, device_id, "soloist-key", {"api_key": KEY})
-    assert (spent.status_code, spent.get_json()) == (409, {"error": "spent"})
+    assert _refused(_api(client, device_id, "soloist-key", body), "spent")
 
     _signed_in(client, anonymous_client, device_id)
     client.post(CODES_URL, json={"person": PERSON}, headers=_auth())
-    # An overlong key is asked for again, and the code is still good for the right one.
-    long = _api(client, device_id, "soloist-key", {"api_key": "k" * 513})
-    assert (long.status_code, long.get_json()) == (422, {"error": "invalid"})
-    assert _api(client, device_id, "soloist-key", {"api_key": KEY}).status_code == 204
+    # An overlong key is asked for again, as an empty one and none at all are, and the code is still good for the
+    # right one.
+    for wrong in ({"api_key": "k" * 513}, {"api_key": "  "}, {}):
+        assert _refused(_api(client, device_id, "soloist-key", wrong), "invalid")
+    # What isn't text is no key to check: a malformed body.
+    assert _api(client, device_id, "soloist-key", {"api_key": 5}).status_code == 400
+    saved = _api(client, device_id, "soloist-key", body)
+    assert (saved.status_code, saved.get_data()) == (204, b"")
     # Used up: a second key has nothing to be saved against.
-    assert _api(client, device_id, "soloist-key", {"api_key": KEY}).status_code == 409
+    assert _refused(_api(client, device_id, "soloist-key", {"api_key": KEY}), "spent")
     assert _status(client).step == "soloist_sign_in"
 
 

@@ -3,6 +3,9 @@
 The phone posts where it is, picks or types a postcode, ticks the stops near it, and the save sets the touchscreen's
 notice board, weather and arrivals and ends the step. Positions are posted, never in an address, and nothing is logged.
 The Spotify and Soloist key calls are in test_touchscreen_setup_status.py, with the steps they belong to.
+
+What each route takes and answers is the store contract's, whose examples are its fixture setup_wizard.json (and
+locate.json's for the postcodes near): the answers here are checked against its models and those examples.
 """
 
 import logging
@@ -11,7 +14,18 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 import responses
 from countdown_api import fixtures
+from countdown_api.models import (
+    NearbyPostcode,
+    NearPostcodesRequest,
+    SetupError,
+    SetupLocated,
+    SetupPostcodeAnswer,
+    SetupPostcodeRequest,
+    SetupSaved,
+    SetupSaveRequest,
+)
 
+from broker.clients.kartverket import ADDRESS_SEARCH_URL as KARTVERKET
 from broker.clients.postcodes_io import API_BASE as POSTCODES_IO
 from broker.clients.tfl import API_BASE as TFL
 from broker.db import db
@@ -22,8 +36,11 @@ from tests.routes.test_touchscreen_setup_status import _api, _following, _key_sa
 from tests.routes.test_touchscreens import _auth
 
 EXAMPLE = fixtures.load("locate.json")
+WIZARD = fixtures.load("setup_wizard.json")
 POSITION = EXAMPLE["near_postcodes_request"]
 POSTCODE = EXAMPLE["postcode"]
+LONDON = WIZARD["london_stops"]
+TICKED = WIZARD["save_request"]["stops"]
 PLACE = {
     "id": 2643743,
     "name": "London",
@@ -44,11 +61,40 @@ def at_location(app, client, anonymous_client):
 
 
 def _post(client, device_id, call, body=None, status=200):
-    """Call one of the location step's routes; return its answer, which nothing may keep."""
+    """Call one of the location step's routes; return its answer, which nothing may keep.
+
+    A refusal the wizard words (a 409 or a 422) is the contract's SetupError, as its example of that error is.
+    """
     response = _api(client, device_id, f"location/{call}", body)
     assert response.status_code == status, response.get_data(as_text=True)
     assert response.headers["Cache-Control"] == "no-store"
-    return response.get_json()
+    answer = response.get_json()
+    if status in {409, 422}:
+        _refused_as_the_contract_says(status, answer)
+    return answer
+
+
+def _refused_as_the_contract_says(status, answer):
+    """Check a refusal is the contract's SetupError, with the status and no field its example of that error lacks."""
+    SetupError.model_validate(answer)
+    example = WIZARD["errors"][answer["error"]]
+    assert status == example["status"]
+    assert answer.keys() <= example["body"].keys()
+
+
+def _same_fields(answer, example):
+    """Whether an answer has an example's fields, all the way down; their types are for the contract's models."""
+    if isinstance(answer, dict) and isinstance(example, dict):
+        return answer.keys() == example.keys() and all(_same_fields(answer[key], example[key]) for key in example)
+    if isinstance(answer, list) and isinstance(example, list) and example:
+        return all(_same_fields(item, example[0]) for item in answer)
+    return True
+
+
+def _is_the_contracts(answer, model, example):
+    """Check an answer is one the contract's model allows, with every field its example of it has, and no other."""
+    model.model_validate(answer)
+    assert _same_fields(answer, example), answer
 
 
 def _postcodes_io_finds(*postcodes):
@@ -64,6 +110,31 @@ def _postcodes_io_knows(postcode=POSTCODE):
 
 def _tfl_finds(*stop_points):
     responses.get(f"{TFL}/StopPoint", json={"stopPoints": list(stop_points)})
+
+
+def _tfl_has(stops):
+    """Have TfL find the contract's stops (NearbyStopResult each) near a position."""
+    _tfl_finds(
+        *(
+            _tube(stop["id"], stop["name"], stop["distance"], *stop["lines"])
+            if stop["mode"] == "tube"
+            else _bus(stop["id"], stop["name"], stop["letter"], stop["distance"], *stop["lines"])
+            for stop in stops
+        )
+    )
+
+
+def _but_for_wording(answer):
+    """Return a postcode's answer without what the server words in its own way for one of TfL's stops.
+
+    Its subtitle ("Underground • Northern"), and a Tube station's name, which the server answers without its
+    "Underground Station" (clients/tfl.py) where the contract's example has TfL's own.
+    """
+
+    def plain(stop):
+        return stop | {"subtitle": "", "name": stop["name"].removesuffix(" Underground Station")}
+
+    return answer | {kind: [plain(stop) for stop in answer[kind]] for kind in ("stations", "bus_stops")}
 
 
 def _tube(naptan_id, name, distance, *lines):
@@ -103,7 +174,8 @@ def test_the_step_says_whether_a_postcode_is_a_zip_code(app, client, at_location
     url = f"/device/{at_location}/setup/api/location"
 
     outside = client.get(url)
-    assert (outside.status_code, outside.get_json()) == (200, {"us": False})
+    assert (outside.status_code, outside.get_json()) == (200, WIZARD["located"])
+    SetupLocated.model_validate(outside.get_json())
     assert outside.headers["Cache-Control"] == "no-store"
     _in_us(app, at_location)
     assert client.get(url).get_json() == {"us": True}
@@ -116,8 +188,9 @@ def test_away_from_the_step_nothing_is_looked_up_or_saved(app, client, call):
 
     answer = _post(client, device_id, call, {"postcode": "SE17 2PU"} | POSITION, status=409)
 
-    assert answer == {"error": "not_at_step"}
-    assert client.get(f"/device/{device_id}/setup/api/location").status_code == 409
+    assert answer == WIZARD["errors"]["not_at_step"]["body"]
+    located = client.get(f"/device/{device_id}/setup/api/location")
+    assert (located.status_code, located.get_json()) == (409, answer)
     assert len(responses.calls) == 0
 
 
@@ -134,14 +207,17 @@ def test_skipping_ends_the_step_and_saves_nothing(app, client, at_location):
 
 
 @responses.activate
-def test_the_phones_position_gets_the_best_guess_and_the_rest_in_order(client, at_location):
+def test_the_phones_position_gets_the_postcodes_nearest_it_nearest_first(client, at_location):
+    NearPostcodesRequest.model_validate(POSITION)
     found = [{**postcode, "country": "England"} for postcode in EXAMPLE["near_postcodes"]]
     _postcodes_io_finds(*found)
 
     answer = _post(client, at_location, "near", POSITION)
 
-    nearest, others = found[0]["postcode"], sorted(postcode["postcode"] for postcode in found[1:])
-    assert answer == {"us": False, "postcodes": [nearest, *others]}
+    # What POST /api/postcodes/near answers (test_near_postcodes.py): the contract's example, not sorted again.
+    assert answer == EXAMPLE["near_postcodes"]
+    for postcode in answer:
+        NearbyPostcode.model_validate(postcode)
     # Asked of postcodes.io, as far out as the phone is unsure.
     assert len(responses.calls) == 1
     asked = dict(parse_qsl(urlsplit(str(responses.calls[0].request.url)).query))
@@ -167,7 +243,7 @@ def test_the_phones_position_gets_the_best_guess_and_the_rest_in_order(client, a
 )
 @responses.activate
 def test_a_position_that_isnt_one_is_refused(client, at_location, position):
-    assert _post(client, at_location, "near", position, status=422) == {"error": "no_position"}
+    assert _post(client, at_location, "near", position, status=422) == WIZARD["errors"]["no_position"]["body"]
     assert len(responses.calls) == 0
 
 
@@ -175,10 +251,7 @@ def test_a_position_that_isnt_one_is_refused(client, at_location, position):
 def test_with_no_postcode_near_there_are_none_to_offer(client, at_location):
     _postcodes_io_finds()
 
-    assert _post(client, at_location, "near", {"latitude": 59.91, "longitude": 10.75}) == {
-        "us": False,
-        "postcodes": [],
-    }
+    assert _post(client, at_location, "near", {"latitude": 59.91, "longitude": 10.75}) == []
 
 
 @responses.activate
@@ -188,7 +261,7 @@ def test_when_postcodes_io_fails_there_are_none_and_no_position_is_logged(client
     with caplog.at_level(logging.DEBUG):
         answer = _post(client, at_location, "near", POSITION | {"accuracy": -5})
 
-    assert answer == {"us": False, "postcodes": []}
+    assert answer == []
     assert str(POSITION["latitude"]) not in caplog.text
 
 
@@ -196,61 +269,31 @@ def test_when_postcodes_io_fails_there_are_none_and_no_position_is_logged(client
 
 
 @responses.activate
-def test_a_postcode_answers_the_stations_and_bus_stops_near_it(client, at_location):
+def test_a_postcode_answers_where_it_is_and_the_stations_and_bus_stops_near_it(client, at_location):
+    SetupPostcodeRequest.model_validate(WIZARD["postcode_request"])
     _postcodes_io_knows()
-    _tfl_finds(
-        _bus("490014501K", "Westmoreland Road", "K", 136.2, "40", "68", "176", "468", "N68", "12", "148", "171"),
-        _tube("940GZZLUKNG", "Kennington Underground Station", 1062.0, "Northern"),
-        _tube("940GZZLUEAC", "Elephant & Castle Underground Station", 1198.4, "Bakerloo", "Northern"),
-    )
+    _tfl_has(EXAMPLE["stops_near"])
 
-    answer = _post(client, at_location, "postcode", {"postcode": " se172pu "})
+    answer = _post(client, at_location, "postcode", WIZARD["postcode_request"])
 
-    assert answer == {
-        "saved": None,
-        "us": False,
-        # The postcode in its canonical form, with where it is, for the save.
-        "place": {
-            "postcode": POSTCODE["postcode"],
-            "latitude": POSTCODE["latitude"],
-            "longitude": POSTCODE["longitude"],
-        },
-        "subway": False,
-        "lametro": False,
-        # Stations by their own names, their lines in TfL's colours.
-        "stations": [
-            {
-                "id": "940GZZLUKNG",
-                "name": "Kennington",
-                "distance": "1.1 km",
-                "bullets": False,
-                "lines": [{"name": "Northern", "background": "#111111", "text": "#ffffff"}],
-            },
-            {
-                "id": "940GZZLUEAC",
-                "name": "Elephant & Castle",
-                "distance": "1.2 km",
-                "bullets": False,
-                "lines": [
-                    {"name": "Bakerloo", "background": "#a45a2a", "text": "#ffffff"},
-                    {"name": "Northern", "background": "#111111", "text": "#ffffff"},
-                ],
-            },
-        ],
-        # A bus stop with its letter, its first six routes, and the rest counted.
-        "bus_stops": [
-            {
-                "id": "490014501K",
-                "name": "Westmoreland Road",
-                "letter": "K",
-                "plain": False,
-                "distance": "140 m",
-                "routes": ["40", "68", "176", "468", "N68", "12"],
-                "more_routes": 2,
-            }
-        ],
-    }
+    # The contract's example: the postcode as GET /api/postcodes/lookup answers it, and the stops as GET
+    # /api/stops/near does, the stations apart from the bus stops and each nearest first. Nothing is saved yet.
+    _is_the_contracts(answer, SetupPostcodeAnswer, LONDON)
+    assert _but_for_wording(answer) == _but_for_wording(LONDON)
     assert _status(client).step == "location"
+
+
+@responses.activate
+def test_a_postcodes_stops_are_the_ones_the_stops_near_it_route_answers(client, at_location):
+    _postcodes_io_knows()
+    _tfl_has(EXAMPLE["stops_near"])
+
+    answer = _post(client, at_location, "postcode", {"postcode": " se17  2pu "})
+
+    near = client.get("/api/stops/near", query_string=EXAMPLE["near_query"]).get_json()
+    assert answer["postcode"] == POSTCODE
+    assert answer["stations"] == [stop for stop in near if stop["mode"] == "tube"]
+    assert answer["bus_stops"] == [stop for stop in near if stop["mode"] == "bus"]
 
 
 @responses.activate
@@ -264,6 +307,10 @@ def test_only_so_many_stations_and_bus_stops_are_offered(client, at_location):
     answer = _post(client, at_location, "postcode", {"postcode": POSTCODE["postcode"]})
 
     assert (len(answer["stations"]), len(answer["bus_stops"])) == (5, 5)
+    # The nearest of each.
+    assert [stop["distance"] for stop in answer["stations"]] == [300, 301, 302, 303, 304]
+    assert [stop["distance"] for stop in answer["bus_stops"]] == [100, 101, 102, 103, 104]
+    SetupPostcodeAnswer.model_validate(answer)
 
 
 @pytest.mark.parametrize("typed", ["", "nowhere", "SE17", "SW1A 1AA and more"])
@@ -271,8 +318,13 @@ def test_only_so_many_stations_and_bus_stops_are_offered(client, at_location):
 def test_what_isnt_a_postcode_is_refused(client, at_location, typed):
     answer = _post(client, at_location, "postcode", {"postcode": typed}, status=422)
 
-    assert answer == {"error": "not_a_postcode", "us": False}
+    assert answer == WIZARD["errors"]["not_a_postcode"]["body"]
     assert len(responses.calls) == 0
+
+
+def test_a_request_with_no_postcode_is_one_that_isnt_a_postcode(client, at_location):
+    assert _post(client, at_location, "postcode", {}, status=422) == WIZARD["errors"]["not_a_postcode"]["body"]
+    assert "postcode" in _post(client, at_location, "postcode", {"postcode": 5}, status=400)["error"]
 
 
 @responses.activate
@@ -289,10 +341,9 @@ def test_a_postcode_no_one_knows_is_unknown(client, at_location):
 def test_a_postcode_that_cant_be_looked_up_can_be_tried_again(client, at_location):
     responses.get(f"{POSTCODES_IO}/postcodes/SE17%202PU", status=503)
 
-    assert _post(client, at_location, "postcode", {"postcode": "SE17 2PU"}, status=422) == {
-        "error": "unavailable",
-        "us": False,
-    }
+    answer = _post(client, at_location, "postcode", {"postcode": "SE17 2PU"}, status=422)
+
+    assert answer == WIZARD["errors"]["unavailable"]["body"]
     assert _status(client).step == "location"
 
 
@@ -302,16 +353,16 @@ def test_a_postcode_that_cant_be_looked_up_can_be_tried_again(client, at_locatio
 @responses.activate
 def test_the_save_sets_the_postcode_the_weather_and_the_stops_and_ends_the_step(app, client, at_location, monkeypatch):
     _weather_is(monkeypatch)
-    body = {
-        "postcode": POSTCODE["postcode"],
-        "latitude": POSTCODE["latitude"],
-        "longitude": POSTCODE["longitude"],
-        "stop_ids": ["940GZZLUKNG", "490014501K"],
-    }
+    # The contract's example: the postcode as it was answered, its position, and the values of two of its results.
+    body = WIZARD["save_request"]
+    SetupSaveRequest.model_validate(body)
+    assert body == {key: POSTCODE[key] for key in ("postcode", "latitude", "longitude")} | {"stops": TICKED}
+    assert all(stop in [found["value"] for found in LONDON["stations"] + LONDON["bus_stops"]] for stop in TICKED)
 
     answer = _post(client, at_location, "save", body)
 
-    assert answer == {"saved": {"postcode": POSTCODE["postcode"], "place": "London", "stop_count": 2}}
+    assert answer == WIZARD["saved"]
+    SetupSaved.model_validate(answer)
     with app.app_context():
         config = db.session.get_one(DeviceConfig, at_location)
         assert config.postcode == POSTCODE["postcode"]
@@ -331,9 +382,9 @@ def test_with_no_stops_ticked_the_arrivals_stay_as_they_were(app, client, at_loc
     with app.app_context():
         db.session.get_one(DeviceConfig, at_location).tfl_stop_ids = ["940GZZLUOVL"]
         db.session.commit()
-    body = {"postcode": POSTCODE["postcode"], "latitude": 51.48, "longitude": -0.09, "stop_ids": []}
+    body = {"postcode": POSTCODE["postcode"], "latitude": 51.48, "longitude": -0.09, "stops": []}
 
-    assert _post(client, at_location, "save", body)["saved"]["stop_count"] == 0
+    assert _post(client, at_location, "save", body)["stop_count"] == 0
     with app.app_context():
         assert db.session.get_one(DeviceConfig, at_location).tfl_stop_ids == ["940GZZLUOVL"]
 
@@ -343,11 +394,12 @@ def test_a_weather_place_that_cant_be_found_doesnt_stop_the_save(app, client, at
     _weather_is(monkeypatch, place=None)
     with app.app_context():
         before = db.session.get_one(DeviceConfig, at_location).weather_location
-    body = {"postcode": POSTCODE["postcode"], "latitude": 51.48, "longitude": -0.09, "stop_ids": ["940GZZLUKNG"]}
+    body = {"postcode": POSTCODE["postcode"], "latitude": 51.48, "longitude": -0.09, "stops": TICKED[:1]}
 
     answer = _post(client, at_location, "save", body)
 
-    assert answer == {"saved": {"postcode": POSTCODE["postcode"], "place": None, "stop_count": 1}}
+    assert answer == {"postcode": POSTCODE["postcode"], "place": None, "stop_count": 1}
+    SetupSaved.model_validate(answer)
     with app.app_context():
         config = db.session.get_one(DeviceConfig, at_location)
         assert config.postcode == POSTCODE["postcode"]
@@ -364,7 +416,7 @@ def test_the_weather_stays_as_it_was_when_open_meteo_cant_be_asked(app, client, 
     monkeypatch.setattr(setup_api.weather, "search_places", unavailable)
     body = {"postcode": POSTCODE["postcode"], "latitude": 51.48, "longitude": -0.09}
 
-    assert _post(client, at_location, "save", body)["saved"]["place"] is None
+    assert _post(client, at_location, "save", body)["place"] is None
     assert _status(client).step == "presence"
 
 
@@ -373,14 +425,15 @@ def test_the_weather_stays_as_it_was_when_open_meteo_cant_be_asked(app, client, 
 def test_a_save_without_a_position_sets_the_postcode_alone(app, client, at_location, position):
     answer = _post(client, at_location, "save", {"postcode": POSTCODE["postcode"]} | position)
 
-    assert answer == {"saved": {"postcode": POSTCODE["postcode"], "place": None, "stop_count": 0}}
+    assert answer == {"postcode": POSTCODE["postcode"], "place": None, "stop_count": 0}
     with app.app_context():
         assert db.session.get_one(DeviceConfig, at_location).postcode == POSTCODE["postcode"]
 
 
+@pytest.mark.parametrize("postcode", [{"postcode": "nowhere"}, {"postcode": ""}, {}])
 @responses.activate
-def test_a_save_of_what_isnt_a_postcode_saves_nothing(app, client, at_location):
-    body = {"postcode": "nowhere", "stop_ids": ["940GZZLUKNG"]}
+def test_a_save_of_what_isnt_a_postcode_saves_nothing(app, client, at_location, postcode):
+    body = postcode | {"stops": TICKED}
 
     assert _post(client, at_location, "save", body, status=422) == {"error": "not_a_postcode"}
     assert _status(client).step == "location"
@@ -390,20 +443,57 @@ def test_a_save_of_what_isnt_a_postcode_saves_nothing(app, client, at_location):
         assert not config.tfl_stop_ids
 
 
-def test_a_save_whose_stops_arent_a_list_of_ids_is_a_400(client, at_location):
-    answer = _post(client, at_location, "save", {"postcode": POSTCODE["postcode"], "stop_ids": "all"}, status=400)
+@pytest.mark.parametrize(
+    ("stops", "named"),
+    [
+        ("all", "stops"),
+        (["940GZZLUKNG"], "stops.0"),
+        ([{"id": "940GZZLUKNG"}], "stops.0.source"),
+        ([{"source": "bus", "id": "940GZZLUKNG"}], "stops.0.source"),
+    ],
+)
+def test_a_save_whose_stops_arent_results_values_is_a_400(client, at_location, stops, named):
+    answer = _post(client, at_location, "save", {"postcode": POSTCODE["postcode"], "stops": stops}, status=400)
 
-    assert "stop_ids" in answer["error"]
+    assert named in answer["error"]
     assert _status(client).step == "location"
 
 
 @responses.activate
-def test_a_save_takes_no_more_stops_than_are_offered(app, client, at_location):
-    body = {"postcode": POSTCODE["postcode"], "stop_ids": [f"49000000{n}A" for n in range(12)]}
+def test_a_save_of_a_stop_that_isnt_its_sources_saves_nothing(app, client, at_location):
+    # A New York station's id, said to be TfL's: not the value of any result.
+    body = {"postcode": POSTCODE["postcode"], "stops": [*TICKED, {"source": "tfl", "id": "MTA:127"}]}
 
-    assert _post(client, at_location, "save", body)["saved"]["stop_count"] == 10
+    answer = _post(client, at_location, "save", body, status=400)
+
+    assert "source" in answer["error"]
+    assert _status(client).step == "location"
     with app.app_context():
-        assert len(db.session.get_one(DeviceConfig, at_location).tfl_stop_ids) == 10
+        config = db.session.get_one(DeviceConfig, at_location)
+        assert not config.postcode
+        assert not config.tfl_stop_ids
+
+
+@responses.activate
+def test_a_save_takes_no_more_stops_than_are_offered(app, client, at_location):
+    stops = [{"source": "tfl", "id": f"49000000{n}A"} for n in range(12)]
+
+    assert _post(client, at_location, "save", {"postcode": POSTCODE["postcode"], "stops": stops})["stop_count"] == 10
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, at_location).tfl_stop_ids == [stop["id"] for stop in stops[:10]]
+
+
+@responses.activate
+def test_what_else_a_wizard_sends_is_ignored(client, at_location):
+    # A field this server doesn't know, as a later wizard's might be: the rest is taken as it is.
+    _postcodes_io_finds()
+
+    assert _post(client, at_location, "near", POSITION | {"heading": 90}) == []
+    assert _post(client, at_location, "save", {"postcode": POSTCODE["postcode"], "floor": 2}) == {
+        "postcode": POSTCODE["postcode"],
+        "place": None,
+        "stop_count": 0,
+    }
 
 
 @responses.activate
@@ -414,8 +504,34 @@ def test_a_postcode_with_no_stops_near_is_saved_at_once(app, client, at_location
 
     answer = _post(client, at_location, "postcode", {"postcode": POSTCODE["postcode"]})
 
-    assert answer == {"saved": {"postcode": POSTCODE["postcode"], "place": "London", "stop_count": 0}}
+    assert answer == {
+        "postcode": POSTCODE,
+        "stations": [],
+        "bus_stops": [],
+        "saved": {"postcode": POSTCODE["postcode"], "place": "London", "stop_count": 0},
+    }
     assert _status(client).step == "presence"
+
+
+@responses.activate
+def test_a_norwegian_postcode_has_no_stops_to_offer_and_is_saved_at_once(app, client, at_location, monkeypatch):
+    # The contract's example of it: Oslo's 0150, where Kartverket has its first address.
+    example = WIZARD["saved_at_once"]
+    oslo = example["postcode"]
+    address = {
+        "representasjonspunkt": {"lat": oslo["latitude"], "lon": oslo["longitude"]},
+        "kommunenavn": oslo["admin_district"].upper(),
+    }
+    responses.get(KARTVERKET, json={"adresser": [address]})
+    _weather_is(monkeypatch, PLACE | {"name": example["saved"]["place"]})
+
+    answer = _post(client, at_location, "postcode", {"postcode": oslo["postcode"]})
+
+    assert answer == example
+    SetupPostcodeAnswer.model_validate(answer)
+    assert _status(client).step == "presence"
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, at_location).postcode == oslo["postcode"]
 
 
 @responses.activate
@@ -429,7 +545,7 @@ def test_when_tfl_fails_the_postcode_is_saved_without_stops_logging_no_position(
     with caplog.at_level(logging.DEBUG):
         answer = _post(client, at_location, "postcode", {"postcode": POSTCODE["postcode"]})
 
-    assert answer["saved"]["stop_count"] == 0
+    assert (answer["stations"], answer["bus_stops"], answer["saved"]["stop_count"]) == ([], [], 0)
     assert str(POSTCODE["latitude"]) not in caplog.text
 
 
@@ -442,20 +558,26 @@ def _in_us(app, device_id):
         db.session.commit()
 
 
-def test_zip_codes_found_near_the_phone_are_zip_codes(client, at_location, monkeypatch):
-    found = [{"postcode": "10036", "latitude": 40.76, "longitude": -73.99, "distance": 120, "country": "US"}]
+def test_zip_codes_found_near_the_phone_are_answered_as_they_were_found(client, at_location, monkeypatch):
+    # The ZIP code the phone is in first, though the next one's centre is nearer (us_zips).
+    found = [
+        {"postcode": "10036", "latitude": 40.76, "longitude": -73.99, "distance": 420, "country": "US"},
+        {"postcode": "10018", "latitude": 40.755, "longitude": -73.993, "distance": 120, "country": "US"},
+    ]
     monkeypatch.setattr(setup_api, "_postcodes_near", lambda *_: found)
 
-    assert _post(client, at_location, "near", POSITION) == {"us": True, "postcodes": ["10036"]}
+    assert _post(client, at_location, "near", POSITION) == found
 
 
-def test_with_none_near_a_screen_whose_weather_is_in_the_us_is_asked_for_its_zip_code(
+def test_with_none_near_a_screen_whose_weather_is_in_the_us_is_still_answered_none(
     app, client, at_location, monkeypatch
 ):
+    # What to call a postcode there is the step's own answer (GET location), not this one's.
     _in_us(app, at_location)
     monkeypatch.setattr(setup_api, "_postcodes_near", lambda *_: [])
 
-    assert _post(client, at_location, "near", POSITION) == {"us": True, "postcodes": []}
+    assert _post(client, at_location, "near", POSITION) == []
+    assert client.get(f"/device/{at_location}/setup/api/location").get_json() == {"us": True}
 
 
 def test_a_typed_zip_code_is_called_one_and_a_typed_postcode_a_postcode(app, client, at_location, monkeypatch):
@@ -466,5 +588,5 @@ def test_a_typed_zip_code_is_called_one_and_a_typed_postcode_a_postcode(app, cli
     zip_code = _post(client, at_location, "postcode", {"postcode": "10036"}, status=422)
     postcode = _post(client, at_location, "postcode", {"postcode": "SE17 2PU"}, status=422)
 
-    assert zip_code == {"error": "unknown", "us": True}
+    assert zip_code == WIZARD["errors"]["unknown"]["body"]
     assert postcode == {"error": "unknown", "us": False}

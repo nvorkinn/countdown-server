@@ -6,6 +6,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from countdown_api import keys as store_keys
+from countdown_api.models import SetupWizardStatus
 from flask import Blueprint, Response, current_app, g, json, jsonify, redirect, render_template, request, url_for
 from pydantic import BaseModel, Field
 from redis import Redis, RedisError
@@ -126,13 +127,6 @@ class Paired(BaseModel):
     status: Literal["paired"]
     type: DeviceType
     device_id: str
-
-
-class WizardStatus(BaseModel):
-    """How a touchscreen's phone wizard stands: ready at `url`, being fetched, failed (try again), or none to fetch."""
-
-    state: Literal["ready", "fetching", "failed", "none"]
-    url: str | None = None
 
 
 class ScreenName(BaseModel):
@@ -532,13 +526,13 @@ def phone_setup() -> ResponseReturnValue:
 
 @bp.route("/device/<device_id>/setup/wizard", methods=["GET", "POST"])
 @require_paired_user
-@spec.validate(resp=Schemas(HTTP_200=WizardStatus, HTTP_400=ErrorBody))
+@spec.validate(resp=Schemas(HTTP_200=SetupWizardStatus, HTTP_400=ErrorBody))
 def wizard_status() -> ResponseReturnValue:
     """Answer how the touchscreen's phone wizard stands, to the page that waits for it; a POST tries a failed one again.
 
-    `ready` comes with the wizard's address, to go to. `fetching` is asked again; a fetch that died with its process
-    is started afresh by the asking. `failed` stays until the page posts here (its Try again button: JSON, from this
-    site), and `none` is a touchscreen with no version a release has.
+    The contract's SetupWizardStatus. `ready` comes with the wizard's address, to go to. `fetching` is asked again; a
+    fetch that died with its process is started afresh by the asking. `failed` stays until the page posts here (its
+    Try again button: JSON, from this site), and `none` is a touchscreen with no version a release has.
     """
     device = db.session.get_one(Device, g.device_id)
     tag = device.wizard_tag if device.type == "touchscreen" else None
