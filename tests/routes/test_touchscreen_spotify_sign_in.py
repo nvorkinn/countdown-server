@@ -106,6 +106,24 @@ def test_the_phone_is_sent_on_to_spotify_with_what_the_touchscreen_asked_for(app
     }
 
 
+def test_someone_new_is_signed_out_of_spotify_on_the_way(app, client, phone):
+    """Spotify lets an account that approved the app before straight through, so it is signed out first."""
+    _registered(app, client)
+    app.config["SITE_URL"] = SITE
+    sign_in = _start(client, body={**ASKED, "someone_new": True})
+
+    response = phone.get(PAGE_URL, query_string={"id": sign_in.id})
+
+    assert response.status_code == 302
+    logout = urlsplit(response.headers["Location"])
+    assert f"{logout.scheme}://{logout.netloc}{logout.path}" == "https://accounts.spotify.com/logout"
+    (then,) = parse_qs(logout.query)["continue"]
+    spotify = urlsplit(then)
+    assert f"{spotify.scheme}://{spotify.netloc}{spotify.path}" == "https://accounts.spotify.com/authorize"
+    assert parse_qs(spotify.query)["state"] == [sign_in.id]
+    assert parse_qs(spotify.query)["code_challenge"] == [ASKED["code_challenge"]]
+
+
 def test_the_touchscreen_waits_then_takes_spotifys_code_once(app, client, phone):
     _registered(app, client)
     sign_in = _start(client)
