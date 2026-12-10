@@ -2,6 +2,9 @@
 name = "countdown-server"
 # Releases are git tags (see .github/workflows/release.yml), not this; nothing builds a package from it.
 version = "0.0.0"
+# The oldest Python the broker runs on, which uv goes by where nothing else names one (a new checkout's first
+# `uv sync`). The Python it does run on is .tool-versions', which CI and the images take.
+requires-python = ">=3.15"
 dependencies = [
     "flask",
     "requests",
