@@ -23,6 +23,8 @@
     {% endif %}
 
     <form class="panel" method="POST" action="{{ url_for('pages.add_screen') }}" id="code-form">
+        {#- The version a touchscreen's link says it runs (?v=), which the script fills in: its phone wizard's. #}
+        <input type="hidden" name="version" id="code-version" value="">
         <input type="text" name="code" class="input is-code" maxlength="6" autocomplete="off"
                autocapitalize="characters" placeholder="ABC123" value="{{ code }}" aria-labelledby="code-title"
                required>

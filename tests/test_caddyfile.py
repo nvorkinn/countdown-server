@@ -83,9 +83,55 @@ def test_only_sign_up_about_the_touchscreens_people_pages_and_static_files_skip_
     ]
     assert labels["caddy_0.handle_1"] == "@public"
     # The catch-all: everything else on the settings site imports the login.
-    assert "caddy_0.handle_2" not in labels
-    assert labels["caddy_0.handle_2.import"] == "countdown_auth"
+    assert "caddy_0.handle_3" not in labels
+    assert labels["caddy_0.handle_3.import"] == "countdown_auth"
+    assert labels["caddy_0.handle_3.reverse_proxy"] == "{{upstreams 5000}}"
     assert not any(key.startswith(f"caddy_0.handle_{n}.import") for key in labels for n in (0, 1))
+    assert not any(key.startswith("caddy_0.handle_4") for key in labels)
+
+
+def test_the_phone_wizards_are_served_by_caddy_from_their_volume_behind_the_login(app):
+    """/wizard/<tag>/ is the-max-mix's static site, which the broker unpacks and never serves itself."""
+    labels = _labels("countdown-server")
+    wizard = {key.removeprefix("caddy_0.handle_2"): value for key, value in labels.items() if "handle_2" in key}
+    assert labels["caddy_0.@wizard.path"] == "/wizard/*"
+    assert wizard == {
+        "": "@wizard",
+        ".import": "countdown_auth",
+        # /wizard/<tag>/... is /srv/wizard/<tag>/...: the path as it came, so nothing is rewritten before the login.
+        ".root": "* /srv",
+        ".header_0": '@wizard_assets Cache-Control "max-age=31536000, immutable"',
+        ".header_1": "@wizard_pages Cache-Control no-cache",
+        # A bundle still being unpacked is in a dot-name, which is never served.
+        ".file_server.hide": ".*",
+    }
+    # One of the two cache rules applies to any file, never both: the hashed files, and everything else.
+    assert labels["caddy_0.@wizard_assets.path"] == "/wizard/*/assets/*"
+    assert labels["caddy_0.@wizard_pages.path"] == "/wizard/*"
+    assert labels["caddy_0.@wizard_pages.not"] == "path /wizard/*/assets/*"
+    # Not public, and nothing the broker serves is under it.
+    public = labels["caddy_0.@pair.path"].split() + labels["caddy_0.@public.path"].split()
+    assert not any(fnmatchcase("/wizard/v1.0.0/index.html", pattern) for pattern in public)
+    assert not [rule.rule for rule in app.url_map.iter_rules() if rule.rule.startswith("/wizard")]
+
+
+def test_the_broker_writes_the_wizards_volume_and_caddy_only_reads_it():
+    assert "countdown_wizard:/srv/wizard" in SERVICES["countdown-server"]["volumes"]
+    assert "countdown_wizard:/srv/wizard:ro" in SERVICES["caddy"]["volumes"]
+    # By a fixed name, which home-stack's Caddy mounts it by in dev.
+    assert COMPOSE["volumes"]["countdown_wizard"] == {"name": "countdown_wizard"}
+    mounted = [
+        name for name, service in SERVICES.items() if any("countdown_wizard" in v for v in service.get("volumes", []))
+    ]
+    assert mounted == ["countdown-server", "caddy"]
+
+
+def test_the_wizards_folder_is_where_the_broker_unpacks_by_default(app, monkeypatch):
+    from broker import config  # noqa: PLC0415 -- beside its one use
+
+    monkeypatch.delenv("WIZARD_ROOT", raising=False)
+    config.load(app)
+    assert app.config["WIZARD_ROOT"] == "/srv/wizard"
 
 
 def test_the_touchscreens_preflights_reach_the_broker(app):

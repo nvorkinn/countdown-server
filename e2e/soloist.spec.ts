@@ -7,22 +7,21 @@ const KEY = CONTRACT.soloist_key.api_key;
 test("Paste takes the key from the clipboard and saves it in one tap", async ({ page, context, touchscreen }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await touchscreen.reach("soloist_key");
-    await page.goto(touchscreen.setupUrl);
+    await page.goto(touchscreen.keyPage);
     await page.evaluate(key => navigator.clipboard.writeText(`  ${key}\n`), KEY);
     // Save key steps back to being the quieter way.
     await expect(page.getByRole("button", { name: "Save key" })).toContainClass("is-quiet");
 
     await page.getByRole("button", { name: "Paste" }).click();
 
-    // Saved, and on with the setup: the touchscreen's Soloist is next.
+    // Saved, and back to the setup's own address: the touchscreen's Soloist is next.
     await expect(page).toHaveURL(touchscreen.setupUrl);
-    await expect(page.getByRole("link", { name: "Open Spotify" })).toBeVisible();
     expect((await touchscreen.status()).step).toBe("soloist_sign_in");
 });
 
 test("a clipboard the browser won't let the page read says to paste by hand", async ({ page, touchscreen }) => {
     await touchscreen.reach("soloist_key");
-    await page.goto(touchscreen.setupUrl);
+    await page.goto(touchscreen.keyPage);
     await page.evaluate(() => {
         navigator.clipboard.readText = () => Promise.reject(new DOMException("refused", "NotAllowedError"));
     });
@@ -37,7 +36,7 @@ test("where no page may read the clipboard there is only Save key", async ({ pag
     await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
     await touchscreen.reach("soloist_key");
 
-    await page.goto(touchscreen.setupUrl);
+    await page.goto(touchscreen.keyPage);
 
     await expect(page.getByRole("button", { name: "Save key" })).not.toContainClass("is-quiet");
     await expect(page.getByRole("button", { name: "Paste" })).toBeHidden();
@@ -45,12 +44,13 @@ test("where no page may read the clipboard there is only Save key", async ({ pag
 
 test("a key pasted by hand is saved", async ({ page, touchscreen }) => {
     await touchscreen.reach("soloist_key");
-    await page.goto(touchscreen.setupUrl);
+    await page.goto(touchscreen.keyPage);
 
     await page.getByLabel("API key").fill(KEY);
     await page.getByRole("button", { name: "Save key" }).click();
 
-    await expect(page.getByRole("link", { name: "Open Spotify" })).toBeVisible();
+    await expect(page).toHaveURL(touchscreen.setupUrl);
+    expect((await touchscreen.status()).step).toBe("soloist_sign_in");
 });
 
 for (const [name, open] of [

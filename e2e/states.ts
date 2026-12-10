@@ -1,8 +1,10 @@
-// Every state of the pages a touchscreen's setup sends its owner's phone through, and how a test gets a page there.
+// Every state of the broker's own pages in a touchscreen's setup on its owner's phone (the pairing page, the wait for
+// its phone wizard, Spotify's answer, the Soloist key's page and the end), and how a test gets a page there. The
+// wizard's own pages are the-max-mix's, and tested there.
 // The layout, accessibility and screenshot tests each run over all of them, so a new state is one entry here.
 import { randomUUID } from "node:crypto";
 import type { BrowserContext, Page } from "@playwright/test";
-import { CONTRACT, expect, type Stage, type Touchscreen } from "./wizard";
+import { CONTRACT, expect, type Touchscreen } from "./wizard";
 
 /** Open a state in a test's page, and wait until the page is whole: its stylesheets in, its pictures drawn. */
 export async function openState(state: State, opening: Opening): Promise<void> {
@@ -26,61 +28,10 @@ export type State = {
     fits?: boolean;
 };
 
-// The name the contract's touchscreen reports for Spotify's device list, and one as long as a name gets.
-export const SPEAKER = CONTRACT.setup_soloist_report.soloist_device;
-export const LONG_SPEAKER = "Living room touchscreen by the big window";
-// Where the server's stand-ins have postcodes, ZIP codes and stops (scripts/e2e_server.py).
-export const WALWORTH = { latitude: 51.48471, longitude: -0.09192, accuracy: 35 };
-export const POSTCODE = "SE17 2PU";
-export const FAILING_POSTCODE = "EC1A 1BB";
-export const NEW_YORK_ZIP = "10036";
-export const LOS_ANGELES_ZIP = "90017";
-
-/** Open the touchscreen's setup once it has got as far as `stage`. */
-const at =
-    (stage: Stage, options?: { speaker?: string }) =>
-    async ({ page, touchscreen }: Opening) => {
-        await touchscreen.reach(stage, options);
-        await page.goto(touchscreen.setupUrl);
-    };
-
-// Long enough for three of the page's questions about the setup, two seconds apart, to go unanswered.
-const UNTIL_OFFLINE_MS = 7_000;
-
-/**
- * Have the page's questions about the setup go unanswered until it says it is waiting for the touchscreen. The
- * page's clock is the test's (`page.clock.install()` before the page opened), so the wait takes no time.
- */
-export async function goOffline(page: Page): Promise<void> {
-    await page.route("**/api/devices/setup?*", route => route.abort());
-    await page.clock.runFor(UNTIL_OFFLINE_MS);
-    await expect(page.locator("#setupOffline")).toBeVisible();
-}
-
-/** Open the touchscreen's setup once it has got as far as `stage`, with the server no longer answering the page. */
-const offlineAt = (stage: Stage, options?: { speaker?: string }) => async (opening: Opening) => {
-    await opening.page.clock.install();
-    await at(stage, options)(opening);
-    await goOffline(opening.page);
-};
-
-/** Type a postcode or ZIP code at the location step and send it. */
-export async function typePostcode(page: Page, touchscreen: Touchscreen, postcode: string): Promise<void> {
-    await page.goto(`${touchscreen.locationUrl}/type`);
-    await page.getByRole("textbox").fill(postcode);
-    await page.getByRole("button", { name: "Use" }).click();
-}
-
-/** Open the location step's stops for a postcode or ZIP code. */
-const stopsNear =
-    (postcode: string) =>
-    async ({ page, touchscreen }: Opening) => {
-        await touchscreen.reach("location");
-        await typePostcode(page, touchscreen, postcode);
-        await expect(page.getByText("Tap the stops you use most.")).toBeVisible();
-    };
-
 /** Have Spotify (the server's stand-in for it) refuse the sign-in. */
+// The releases the server has a phone wizard for, and how each one's fetch goes (scripts/e2e_server.py: WIZARDS).
+export const WIZARD = { there: "v1.0.0", never: "v1.0.1", secondTry: "v1.0.2", noSuchRelease: "v9.9.9" };
+
 export async function spotifyDeclines({ context, baseURL }: Pick<Opening, "context" | "baseURL">): Promise<void> {
     await context.addCookies([{ name: "e2e_spotify", value: "declines", url: baseURL }]);
 }
@@ -106,25 +57,34 @@ export const STATES: State[] = [
         },
     },
 
-    // --- the steps the phone shows beside the touchscreen (touchscreen_step.html) ---
-    { name: "wait", fits: true, open: at("spotify_wait") },
-    // On a short phone Open Spotify comes before the drawing, so it is in view there too.
-    { name: "pick-in-spotify", fits: true, open: at("soloist_sign_in", { speaker: SPEAKER }) },
-    { name: "pick-in-spotify-long-name", fits: true, open: at("soloist_sign_in", { speaker: LONG_SPEAKER }) },
+    // --- the wait for its phone wizard (touchscreen_wizard.html) ---
     {
-        name: "pick-in-spotify-offline",
-        open: offlineAt("soloist_sign_in", { speaker: SPEAKER }),
-    },
-    {
-        name: "signed-in-to-spotify",
+        name: "wizard-wait",
         fits: true,
-        open: async opening => {
-            await at("soloist_sign_in", { speaker: SPEAKER })(opening);
-            await opening.touchscreen.reach("location");
-            await expect(opening.page.getByText("Successful")).toBeVisible();
+        open: async ({ page, touchscreen }) => {
+            await touchscreen.pair(undefined, WIZARD.never);
+            await page.goto(touchscreen.setupUrl);
+            await expect(page.getByRole("status")).toHaveText("One moment…");
         },
     },
-    { name: "bluetooth", open: at("presence") },
+    {
+        name: "wizard-failed",
+        fits: true,
+        open: async ({ page, touchscreen }) => {
+            await touchscreen.pair(undefined, WIZARD.noSuchRelease);
+            await page.goto(touchscreen.setupUrl);
+            await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+        },
+    },
+    {
+        name: "wizard-update",
+        fits: true,
+        open: async ({ page, touchscreen }) => {
+            await touchscreen.pair();
+            await page.goto(touchscreen.setupUrl);
+            await expect(page.getByText("Your touchscreen needs an update.")).toBeVisible();
+        },
+    },
 
     // --- Spotify's answer (spotify_sign_in.html) ---
     { name: "spotify-code-expired", fits: true, open: ({ page }) => page.goto("/spotify/sign-in?id=not-a-sign-in") },
@@ -134,7 +94,8 @@ export const STATES: State[] = [
         open: async opening => {
             await spotifyDeclines(opening);
             await opening.touchscreen.pair();
-            await opening.page.goto(opening.touchscreen.setupUrl);
+            const { url } = await (await opening.touchscreen.wizardApi("spotify")).json();
+            await opening.page.goto(url);
             await expect(opening.page.getByRole("link", { name: "Try again" })).toBeVisible();
         },
     },
@@ -153,7 +114,7 @@ export const STATES: State[] = [
         name: "soloist-key",
         open: async ({ page, touchscreen }) => {
             await touchscreen.reach("soloist_key");
-            await page.goto(touchscreen.setupUrl);
+            await page.goto(touchscreen.keyPage);
             await expect(page.getByRole("button", { name: "Paste" })).toBeVisible();
         },
     },
@@ -161,7 +122,7 @@ export const STATES: State[] = [
         name: "soloist-key-not-one",
         open: async ({ page, touchscreen }) => {
             await touchscreen.reach("soloist_key");
-            await page.goto(touchscreen.setupUrl);
+            await page.goto(touchscreen.keyPage);
             await page.getByLabel("API key").fill("   ");
             await page.getByRole("button", { name: "Save key" }).click();
             await expect(page.getByRole("alert")).toHaveText("Paste the key from your dashboard.");
@@ -178,57 +139,6 @@ export const STATES: State[] = [
             await page.getByLabel("API key").fill(CONTRACT.soloist_key.api_key);
             await page.getByRole("button", { name: "Save key" }).click();
             await expect(page.getByText("Your key is saved")).toBeVisible();
-        },
-    },
-
-    // --- where the touchscreen is (touchscreen_location.html) ---
-    { name: "location", fits: true, open: at("location") },
-    {
-        name: "location-postcodes-near",
-        open: async ({ page, context, touchscreen }) => {
-            await context.grantPermissions(["geolocation"]);
-            await context.setGeolocation(WALWORTH);
-            await touchscreen.reach("location");
-            await page.goto(touchscreen.setupUrl);
-            await page.getByRole("button", { name: "Use my location" }).click();
-            await expect(page.getByText("Is this your postcode?")).toBeVisible();
-        },
-    },
-    {
-        name: "location-type",
-        fits: true,
-        open: async ({ page, touchscreen }) => {
-            await touchscreen.reach("location");
-            await page.goto(`${touchscreen.locationUrl}/type`);
-        },
-    },
-    {
-        name: "location-type-unknown-postcode",
-        fits: true,
-        open: async ({ page, touchscreen }) => {
-            await touchscreen.reach("location");
-            await typePostcode(page, touchscreen, "ZZ9 9ZZ");
-            await expect(page.getByRole("alert")).toHaveText("Hmm, we couldn't find that postcode.");
-        },
-    },
-    {
-        name: "location-stops-ticked",
-        open: async opening => {
-            await stopsNear(POSTCODE)(opening);
-            await opening.page.getByText("Kennington").click();
-            await opening.page.getByText("Westmoreland Road").click();
-        },
-    },
-    { name: "location-stops-new-york", open: stopsNear(NEW_YORK_ZIP) },
-    { name: "location-stops-los-angeles", open: stopsNear(LOS_ANGELES_ZIP) },
-    {
-        name: "location-saved",
-        fits: true,
-        open: async opening => {
-            await stopsNear(POSTCODE)(opening);
-            await opening.page.getByText("Kennington").click();
-            await opening.page.getByRole("button", { name: "Continue" }).click();
-            await expect(opening.page.getByText("You're all set!")).toBeVisible();
         },
     },
 

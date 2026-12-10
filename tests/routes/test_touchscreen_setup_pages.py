@@ -1,8 +1,8 @@
 """Test the look of the pages a touchscreen's setup sends its owner's phone through, and of no other page.
 
-The pairing page for a touchscreen's token, the wait between steps, the Spotify sign-in's answer, the Soloist key and
-"ready" look like the setup the touchscreen shows beside them (templates/touchscreen_base.html). The same pairing page
-for an e-paper screen, and the rest of the settings site, look as they always have (templates/base.html).
+The pairing page for a touchscreen's token, the wait for its wizard, the Spotify sign-in's answer, the Soloist key
+and "ready" look like the setup the touchscreen shows beside them (templates/touchscreen_base.html). The same pairing
+page for an e-paper screen, and the rest of the settings site, look as they always have (templates/base.html).
 """
 
 import pytest
@@ -73,13 +73,14 @@ def test_a_wrong_code_is_refused_on_the_settings_sites_own_page(client):
 # --- the pages after it ---------------------------------------------------------------------------
 
 
-def test_the_wait_between_steps_looks_like_the_setup(app, client):
+def test_the_wait_for_the_wizard_looks_like_the_setup(app, client):
     _paired(app, client)
 
     html = _html(client.get("/device/setup"))
 
     assert _is_setup_look(html)
     assert "One moment…" in html
+    assert 'class="mark is-problem"' in html
 
 
 def test_the_ready_page_looks_like_the_setup(app, client):

@@ -10,7 +10,7 @@ from flask import Blueprint, Response, current_app, g, json, jsonify, redirect, 
 from pydantic import BaseModel, Field
 from redis import Redis, RedisError
 
-from broker.api_docs import BodyNotJsonError, ErrorBody, parsed_json, spec
+from broker.api_docs import NOT_JSON, BodyNotJsonError, ErrorBody, parsed_json, posted_as_json_from_here, spec
 from broker.api_docs import Response as Schemas
 from broker.auth import (
     current_groups,
@@ -81,10 +81,10 @@ from broker.services import (
     renderer_config,
     screen_defaults,
     signup,
-    spotify_sign_in,
     stops,
     touchscreen_setup,
     weather_place,
+    wizard_bundles,
 )
 from broker.services.postcodes import normalize_postcode
 
@@ -104,9 +104,14 @@ PAIRING_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class PairingTokenRequest(BaseModel):
-    """What the pairing page sends: the token in the screen's QR code, 64 lower-case hex digits."""
+    """What the pairing page sends: the token in the screen's QR code, 64 lower-case hex digits.
+
+    `version` is what a touchscreen's code says it runs (`<tag>+<commit>`, the link's ?v=), which picks its phone
+    wizard (services/wizard_bundles.py). One that isn't a release's is taken as none, not refused.
+    """
 
     token: Annotated[str, Field(pattern=PAIRING_TOKEN_RE.pattern)]
+    version: str | None = None
 
 
 class PairingStatus(BaseModel):
@@ -121,6 +126,13 @@ class Paired(BaseModel):
     status: Literal["paired"]
     type: DeviceType
     device_id: str
+
+
+class WizardStatus(BaseModel):
+    """How a touchscreen's phone wizard stands: ready at `url`, being fetched, failed (try again), or none to fetch."""
+
+    state: Literal["ready", "fetching", "failed", "none"]
+    url: str | None = None
 
 
 class ScreenName(BaseModel):
@@ -289,7 +301,12 @@ def pair() -> ResponseReturnValue:
     """
     if current_user() is not None:
         return redirect(
-            url_for("pages.add_screen", code=request.args.get("code") or None, t=request.args.get("t") or None)
+            url_for(
+                "pages.add_screen",
+                code=request.args.get("code") or None,
+                t=request.args.get("t") or None,
+                v=request.args.get("v") or None,
+            )
         )
     if request.method == "GET":
         code = request.args.get("code", "")
@@ -380,7 +397,9 @@ def add_screen(user_id: str) -> ResponseReturnValue:
     if retry_after is not None:
         return _too_many_attempts(retry_after)
 
-    device_id = pairing.redeem_code(request.form.get("code", "").strip().upper(), user_id)
+    device_id = pairing.redeem_code(
+        request.form.get("code", "").strip().upper(), user_id, wizard_bundles.tag_of(request.form.get("version"))
+    )
     if device_id is None:
         lockout = throttle.record(ip)
         current_app.logger.warning("Wrong pairing code from %s", ip)
@@ -393,6 +412,9 @@ def add_screen(user_id: str) -> ResponseReturnValue:
     # (the weather location registration gave it) is subscribed to.
     config_store.publish(device_id)
     _write_subscriptions_to_redis()
+    # A touchscreen goes on through the rest of its own setup on this phone, as one paired by its token does.
+    if db.session.get_one(Device, device_id).type == "touchscreen":
+        return redirect(url_for("pages.phone_setup", device_id=device_id))
     return redirect(url_for("pages.device_config"))
 
 
@@ -432,10 +454,11 @@ def pair_by_token(user_id: str) -> ResponseReturnValue:
     409 if someone else owns it. The token is 256 random-looking bits, so there's nothing to throttle.
     """
     try:
-        token = parsed_json(PairingTokenRequest).token
+        sent = parsed_json(PairingTokenRequest)
     except BodyNotJsonError:
         return jsonify(status="invalid"), 400
-    status = pairing.pair_by_token(user_id, token)
+    token = sent.token
+    status = pairing.pair_by_token(user_id, token, wizard_bundles.tag_of(sent.version))
     if status != "paired":
         return jsonify(status=status), {"waiting": 202, "taken": 409}[status]
     # A paired screen's config goes in the store (all of them: this one is known here only by its token), and
@@ -464,56 +487,53 @@ def pair_done(user_id: str) -> ResponseReturnValue:  # noqa: ARG001 -- only sign
 @bp.get("/device/<device_id>/setup")
 @require_paired_user
 def phone_setup() -> ResponseReturnValue:
-    """Send the owner's phone on to the touchscreen's next setup step, show that step, or say the screen is ready.
+    """Send the owner's phone to the touchscreen's phone wizard, or show the wait for it.
 
     The one QR code a new touchscreen shows pairs it, then lands here; so do the Spotify callback and the Soloist page
-    while it is still being set up (services/touchscreen_setup.py). A touchscreen that reports on its setup has the
-    phone show the same step it does (_phone_step). For any other, the phone goes to whatever the touchscreen has
-    asked for next, and while the touchscreen catches up the page asks again every couple of seconds.
+    while it is still being set up. The wizard is the-max-mix's, the one of the version the touchscreen said it runs
+    when it was paired (services/wizard_bundles.py): a 303 to /wizard/<tag>/?device=<id> once that bundle is unpacked.
+    Until then this starts its fetch and shows a page that waits for it (touchscreen_wizard.html, which asks
+    wizard_status), and says so if it failed, with a button to try again. A touchscreen that sent no version a
+    release has is asked to be updated and scanned again: no other version's wizard stands in. One already set up,
+    and an e-paper screen, is told it's ready.
     """
-    if touchscreen_setup.follows(g.device_id):
-        return _phone_step(db.session.get_one(Device, g.device_id))
-    step, value = touchscreen_setup.next_step(g.device_id)
-    if step == "spotify":
-        return redirect(url_for("spotify_sign_in_page.start", id=value))
-    if step == "soloist":
-        return redirect(url_for("soloist_page.save_key", code=value))
-    if step == "done":
-        return redirect(url_for("pages.pair_done"))
-    return _no_store(render_template("touchscreen_setup.html"))
+    device = db.session.get_one(Device, g.device_id)
+    tag = device.wizard_tag if device.type == "touchscreen" else None
+    if tag is None:
+        if not touchscreen_setup.in_setup(device.device_id):
+            return redirect(url_for("pages.pair_done"))
+        return _no_store(render_template("touchscreen_wizard.html", state="none", device_id=device.device_id))
+    state = wizard_bundles.ensure(tag)
+    if state == "ready":
+        return redirect(wizard_bundles.url_of(tag, device.device_id), HTTPStatus.SEE_OTHER)
+    return _no_store(render_template("touchscreen_wizard.html", state=state, device_id=device.device_id))
 
 
-def _phone_step(device: Device) -> ResponseReturnValue:
-    """Show the owner's phone the step the touchscreen's setup is at, or send it on to that step's own page.
+@bp.route("/device/<device_id>/setup/wizard", methods=["GET", "POST"])
+@require_paired_user
+@spec.validate(resp=Schemas(HTTP_200=WizardStatus, HTTP_400=ErrorBody))
+def wizard_status() -> ResponseReturnValue:
+    """Answer how the touchscreen's phone wizard stands, to the page that waits for it; a POST tries a failed one again.
 
-    The steps that have pages of their own are Spotify's sign-in, the Soloist key and where the touchscreen is
-    (routes/setup_location.py); the rest are shown here (touchscreen_step.html), each watching for the step to change
-    (static/touchscreen_setup.js).
+    `ready` comes with the wizard's address, to go to. `fetching` is asked again; a fetch that died with its process
+    is started afresh by the asking. `failed` stays until the page posts here (its Try again button: JSON, from this
+    site), and `none` is a touchscreen with no version a release has.
     """
-    step = touchscreen_setup.step_of(device)
-    if step == "done":
-        return redirect(url_for("pages.pair_done"))
-    if step == "spotify":
-        sign_in = touchscreen_setup.sign_in_for_phone(device, spotify_sign_in.callback_uri())
-        if sign_in is not None:
-            return redirect(url_for("spotify_sign_in_page.start", id=sign_in))
-    if step == "soloist_key" and (code := touchscreen_setup.open_code(device.device_id)) is not None:
-        return redirect(url_for("soloist_page.save_key", code=code))
-    if step == "location":
-        return redirect(url_for("setup_location.start", device_id=device.device_id))
-    setup = device.setup
-    return _no_store(
-        render_template(
-            "touchscreen_step.html",
-            step=step,
-            device_id=device.device_id,
-            soloist_device=setup.soloist_device if setup is not None else None,
-            # A wait for the touchscreen, which asking again ends if the touchscreen never catches up: just past the
-            # wait the server allows it, so that the phone is then sent to sign in afresh.
-            waiting=step in {"spotify", "soloist_key"},
-            reload_after_s=int(touchscreen_setup.ANSWER_WAIT.total_seconds()) + 2,
-        )
-    )
+    device = db.session.get_one(Device, g.device_id)
+    tag = device.wizard_tag if device.type == "touchscreen" else None
+    if tag is None:
+        return _wizard_answer("none")
+    if request.method == "POST":
+        if not posted_as_json_from_here():
+            return jsonify(error=NOT_JSON), 400
+        state = wizard_bundles.retry(tag)
+    else:
+        state = wizard_bundles.ensure(tag)
+    return _wizard_answer(state, wizard_bundles.url_of(tag, device.device_id) if state == "ready" else None)
+
+
+def _wizard_answer(state: str, url: str | None = None) -> ResponseReturnValue:
+    return ({"state": state, "url": url} if url else {"state": state}), 200, {"Cache-Control": "no-store"}
 
 
 def _no_store(page: str) -> Response:

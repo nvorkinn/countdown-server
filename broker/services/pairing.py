@@ -48,11 +48,12 @@ def token_for(secret_hash: str) -> str:
     return hashlib.sha256(f"pairing:{secret_hash}".encode()).hexdigest()
 
 
-def pair_by_token(user: str, token: str) -> str:
+def pair_by_token(user: str, token: str, wizard_tag: str | None = None) -> str:
     """Make the user the owner of the device this token belongs to.
 
     Returns "paired", or "waiting" if no such device has registered yet (try again shortly), or "taken"
-    if someone else owns it. Pairing again as the same user is fine.
+    if someone else owns it. Pairing again as the same user is fine. `wizard_tag` is the release the link said a
+    touchscreen runs (wizard_bundles.tag_of), kept for its phone wizard in place of whatever an earlier pairing left.
     """
     device = db.session.scalar(select(Device).where(Device.pairing_token == token))
     if device is None:
@@ -60,9 +61,15 @@ def pair_by_token(user: str, token: str) -> str:
     if device.owner not in (None, user):
         return "taken"
     previous = _pair(device, user)
+    _set_wizard(device, wizard_tag)
     db.session.commit()
     _after_pairing(device.device_id, previous, user)
     return "paired"
+
+
+def _set_wizard(device: Device, wizard_tag: str | None) -> None:
+    """Keep the release a touchscreen was paired at (not committed); an e-paper screen has no wizard."""
+    device.wizard_tag = wizard_tag if device.type == "touchscreen" else None
 
 
 def is_touchscreen_token(token: str) -> bool:
@@ -92,6 +99,8 @@ def _pair(device: Device, user: str) -> str | None:
         # setup starts over for them.
         soloist.forget(device)
         touchscreen_setup.forget(device)
+        # And the wizard it was set up with: the pairing that follows says which it runs now.
+        device.wizard_tag = None
     if device.paired_at is None:
         # New to its owner: it starts with the settings they saved for new screens of its type, if any.
         screen_defaults.apply(device, user)
@@ -175,11 +184,11 @@ def live_code(device_id: str) -> str | None:
     )
 
 
-def redeem_code(code: str, user: str) -> str | None:
+def redeem_code(code: str, user: str, wizard_tag: str | None = None) -> str | None:
     """Use up a live code and pair the device with the user, returning the device_id.
 
     None if the code is unknown or expired. Each code works once. A code is proof of being at the
-    device, so it also hands a device that already has an owner to a new one.
+    device, so it also hands a device that already has an owner to a new one. `wizard_tag` is as pair_by_token's.
     """
     pairing_code = db.session.get(PairingCode, code)
     if pairing_code is None or pairing_code.expires_at < datetime.now(UTC):
@@ -188,7 +197,9 @@ def redeem_code(code: str, user: str) -> str | None:
     device_id = pairing_code.device_id
     # By itself first, so a second redeem of the same code racing this one fails at the commit rather than pairing too.
     db.session.delete(pairing_code)
-    previous = _pair(db.session.get_one(Device, device_id), user)  # and the device's other codes
+    device = db.session.get_one(Device, device_id)
+    previous = _pair(device, user)  # and the device's other codes
+    _set_wizard(device, wizard_tag)
     db.session.commit()
     _after_pairing(device_id, previous, user)
     return device_id

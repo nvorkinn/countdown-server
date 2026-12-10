@@ -1,5 +1,6 @@
 // What every test of a touchscreen's setup on its owner's phone starts from: a signed-in user of the test's own, and
-// a touchscreen of its own that the test plays over the device API, as a real one talks to the broker.
+// a touchscreen of its own that the test plays over the device API, as a real one talks to the broker. The phone's
+// own part of the setup is the phone wizard's, which isn't the broker's: here its calls are made without a page.
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -59,19 +60,29 @@ export class Touchscreen {
         return sha256(`pairing:${sha256(this.secret)}`);
     }
 
-    /** Where its QR code sends its owner's phone. */
+    /** Where its QR code sends its owner's phone: one that says no version, as no release's touchscreen does. */
     get pairingUrl(): string {
         return `/pair/add?t=${this.pairingToken}`;
     }
 
-    /** Where its owner's phone follows its setup. */
+    /** Where its QR code sends its owner's phone when it runs the release `tag` (scripts/e2e_server.py: WIZARDS). */
+    pairingUrlAt(tag: string): string {
+        return `/pair/add?v=${encodeURIComponent(`${tag}+5e8c0aa`)}#${this.pairingToken}`;
+    }
+
+    /** Where its owner's phone goes for its setup: on to its phone wizard, or to the wait for it. */
     get setupUrl(): string {
         return `/device/${this.deviceId}/setup`;
     }
 
-    /** The first page of the location step. */
-    get locationUrl(): string {
-        return `${this.setupUrl}/location`;
+    /** Where the phone wizard of the release `tag` is served for it. */
+    wizardUrl(tag: string): string {
+        return `/wizard/${tag}/?device=${this.deviceId}`;
+    }
+
+    /** Call the phone wizard's API as its page does, with its owner's login. */
+    async wizardApi(call: string, data: object = {}) {
+        return this.request.post(`${this.setupUrl}/api/${call}`, { data });
     }
 
     private get auth() {
@@ -92,10 +103,10 @@ export class Touchscreen {
         return response.json();
     }
 
-    /** Pair it with someone: the test's user, or `user`. */
-    async pair(user?: string): Promise<void> {
+    /** Pair it with someone: the test's user, or `user`; at the release `tag`, if it says which it runs. */
+    async pair(user?: string, tag?: string): Promise<void> {
         const response = await this.request.post("/pair/token", {
-            data: { token: this.pairingToken },
+            data: { token: this.pairingToken, ...(tag && { version: `${tag}+5e8c0aa` }) },
             ...(user && { headers: { "Remote-Sub": user } }),
         });
         expect(response.status()).toBe(200);
@@ -128,8 +139,12 @@ export class Touchscreen {
     async reach(stage: Stage, { speaker }: { speaker?: string } = {}): Promise<void> {
         const steps: (() => Promise<unknown>)[] = [
             () => this.pair(),
-            // The phone follows its setup to Spotify (the server's stand-in for it) and back.
-            async () => expect((await this.request.get(this.setupUrl)).ok()).toBe(true),
+            // The phone's wizard asks where to sign in, and the phone goes to Spotify (the server's stand-in for
+            // it) and back.
+            async () => {
+                const { url } = await (await this.wizardApi("spotify")).json();
+                expect((await this.request.get(url)).ok()).toBe(true);
+            },
             async () => {
                 // The touchscreen takes Spotify's code, then asks for its person's key.
                 const signIn = (await this.status()).spotify_sign_in?.id;
@@ -148,7 +163,7 @@ export class Touchscreen {
                 if (speaker) await this.report({ soloist_device: speaker });
             },
             () => this.report({ soloist_signed_in: true }),
-            async () => expect((await this.request.post(`${this.locationUrl}/skip`)).ok()).toBe(true),
+            async () => expect((await this.wizardApi("location/skip")).ok()).toBe(true),
             () => this.report(CONTRACT.setup_finish),
         ];
         const target = STAGES.indexOf(stage);

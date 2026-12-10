@@ -77,7 +77,8 @@ def app(tmp_path, monkeypatch, migrated_db):
     _set_app_env(monkeypatch, db_path)
 
     application = create_app()
-    application.config.update(TESTING=True)
+    # The phone wizards' bundles (services/wizard_bundles.py) go in a folder of the test's own.
+    application.config.update(TESTING=True, WIZARD_ROOT=str(tmp_path / "wizard"))
     application.extensions["redis"] = FakeRedis()
     # The frame records' client (services/frame_record.py), which doesn't decode: empty until a test draws a frame.
     application.extensions["redis_bytes"] = fakeredis.FakeRedis()
@@ -126,9 +127,12 @@ class FakeRedis:
         self._check()
         return set(self.sets.get(key, ()))
 
-    def set(self, key, value, **_expiry):
+    def set(self, key, value, *, nx=False, **_expiry):
         self._check()
+        if nx and key in self.strings:
+            return None
         self.strings[key] = value
+        return True
 
     def delete(self, *keys):
         self._check()

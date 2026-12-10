@@ -9,9 +9,6 @@ for (const state of STATES) {
         await openState(state, { page, context, touchscreen, baseURL: baseURL ?? "" });
 
         const { violations } = await new AxeBuilder({ page })
-            // The touchscreen's drawings of a phone are pictures, hidden from a screen reader, whose small print is
-            // there to look like an app and not to be read; they are the-max-mix's (_phone_drawings.html).
-            .exclude(".spotify-pick, .wifi-share")
             .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
             .analyze();
 

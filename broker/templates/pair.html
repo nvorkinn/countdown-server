@@ -29,6 +29,8 @@
 
     {#- To /pair itself, without ?code=, so a code sent from a link isn't sent again from the answer. #}
     <form method="POST" action="{{ url_for('pages.add_screen') }}" id="code-form">
+        {#- The version a touchscreen's link says it runs (?v=), which the script fills in: its phone wizard's. #}
+        <input type="hidden" name="version" id="code-version" value="">
         <input type="text" name="code" class="pairing-input" maxlength="6" autocomplete="off"
                autocapitalize="characters" placeholder="ABC123" value="{{ code }}" required autofocus>
         <button type="submit" class="btn-save">Connect</button>

@@ -1,19 +1,29 @@
 // The first of a touchscreen's pages on its owner's phone: the pairing page its QR code opens (touchscreen_pair.html),
 // and what its script does with a token or a code (_pair_script.html, which the settings site's pair.html shares).
 import { randomUUID } from "node:crypto";
+import { WIZARD } from "./states";
 import { expect, test } from "./wizard";
 
 const connecting = "Connecting to your device…";
 const codeForm = "Enter your pairing code";
 
-test("scanning the touchscreen's code pairs it and goes on to Spotify and back", async ({ page, touchscreen }) => {
+test("scanning the touchscreen's code pairs it and goes on to the phone wizard of its version", async ({
+    page,
+    touchscreen,
+}) => {
+    await page.goto(touchscreen.pairingUrlAt(WIZARD.there));
+
+    // Paired, through the wait for its wizard if the server hadn't that version's yet, and on to it.
+    await expect(page).toHaveURL(touchscreen.wizardUrl(WIZARD.there));
+    await expect(page.getByRole("heading", { name: "Phone wizard stand-in" })).toBeVisible();
+    expect((await touchscreen.status()).step).toBe("spotify");
+});
+
+test("a touchscreen that says no version is paired, and is to be updated", async ({ page, touchscreen }) => {
     await page.goto(touchscreen.pairingUrl);
 
-    // Paired, sent to Spotify (the server's stand-in for it, which signs in at once), and back from it the phone
-    // waits while the touchscreen takes Spotify's code.
     await expect(page).toHaveURL(touchscreen.setupUrl);
-    await expect(page.getByRole("heading", { name: "Setting up" })).toBeVisible();
-    await expect(page.getByRole("status")).toHaveText("One moment…");
+    await expect(page.getByRole("alert")).toHaveText("Your touchscreen needs an update.");
     expect((await touchscreen.status()).step).toBe("spotify");
 });
 

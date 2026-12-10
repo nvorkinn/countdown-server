@@ -217,6 +217,67 @@ sequenceDiagram
 The screen registers on every boot and after a 401, not on every poll, but its polls keep the code live. It shows only
 frames from the broker: the pairing screen is one of them.
 
+### A touchscreen: on to its phone wizard
+
+A touchscreen's setup goes on after pairing, on the same phone: Spotify, its first person's Soloist key, where it is,
+Bluetooth. Those pages are the **phone wizard**, a single-page app that belongs to the-max-mix, not to the broker, so
+that the phone and the touchscreen always run the same version of the setup. Each release of the-max-mix publishes it
+as `wizard-<tag>.tar.gz`, with a GitHub build attestation; the broker fetches a version's bundle the first time a
+phone needs it, and Caddy serves it.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant T as Touchscreen
+    participant P as Phone
+    participant C as Caddy
+    participant B as Broker
+    participant G as GitHub
+
+    T->>P: shows a QR code: /pair/add?v=VERSION#TOKEN
+    P->>B: POST /pair/token (token, version)
+    Note over B: Pairs it, and keeps the version's release tag (devices.wizard_tag)
+    P->>B: GET /device/ID/setup
+    alt the tag's bundle is unpacked
+        B-->>P: 303 /wizard/TAG/?device=ID
+    else not yet
+        B-->>P: a page that waits
+        B->>G: download wizard-TAG.tar.gz from the release
+        B->>G: its attestations, by SHA-256
+        Note over B: Verified (Sigstore), then unpacked beside<br/>the others and renamed into place
+        P->>B: GET /device/ID/setup/wizard, until it is ready
+    end
+    P->>C: GET /wizard/TAG/ (behind the login)
+    C-->>P: the wizard, from the volume
+    P->>B: GET /api/devices/setup?device_id=ID, POST /device/ID/setup/api/...
+```
+
+- **The version is never a path.** What the link carries is `<tag>+<commit>`; the broker takes the part before `+`
+  and keeps it only if it has a release's shape (`vX.Y.Z`, or a `-beta` of it). The folder and the address are built
+  from that tag (`broker/services/wizard_bundles.py`). A touchscreen that says no such version gets a page asking for
+  it to be updated and scanned again: no other version's wizard stands in.
+- **A bundle is verified before it is unpacked** (`broker/clients/attestations.py`). GitHub's attestations API is asked
+  for the archive's SHA-256 (public, no token), and one of its attestations has to hold up: a Sigstore bundle that
+  verifies against the public-good trust root (the `sigstore` library), whose certificate was issued to GitHub Actions
+  for `nvorkinn/the-max-mix`, to one of that repository's workflows in a run of its `release.yml`, over a SLSA
+  provenance that names the digest. A stable release has the bytes of the beta it was promoted from, so the beta's
+  attestation verifies it. A download or a check that fails is a failure the phone is shown, with a button to try
+  again; a rate limit (60 an hour without a token, by address) is one of those.
+- **Unpacking is defensive too**: only files and folders, no links, absolute paths or `..`, capped in size and count,
+  into a dot-named folder beside the others (Caddy hides those) which is renamed into place when it is whole.
+- **One fetch a tag.** The claim is a key in Redis (`broker:wizard:<tag>`, the broker's own, not the store
+  contract's), so two phones pairing at once, or two workers, share one download. It runs on a thread of its own; the
+  phone's page asks how it stands. A claim lapses by itself if its process died, and a failure is remembered for ten
+  minutes or until the phone tries again.
+- **Caddy serves `/wizard/*`** on the settings site from the `countdown_wizard` volume (`docker-compose.yml`), which
+  the broker mounts read-write and Caddy read-only, behind the same login as everything else there. The hashed files
+  under a bundle's `assets/` are cached for good; its page is checked every time. In dev the reverse proxy is
+  home-stack's Caddy, which has to mount that volume (by its name, read-only, at `/srv/wizard`) too.
+- **The wizard calls the broker same-origin**, with the owner's login: `GET /api/devices/setup?device_id=` for where
+  the setup stands, and `/device/<id>/setup/api/...` to act (`broker/routes/setup_api.py`). Its POSTs are JSON and
+  only from this site's own pages, so another site can't act for someone signed in. `/device/<id>/setup` stays the one
+  address everything returns to (Spotify's callback, the Soloist key's page), and sends the phone back to the wizard.
+
 ## Steady state
 
 ```mermaid

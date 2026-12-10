@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from flask import Response as FlaskResponse
 
 __all__ = [
+    "NOT_JSON",
     "ROUTE_DOCS_PATH",
     "BodyNotJsonError",
     "ErrorBody",
@@ -44,6 +45,7 @@ __all__ = [
     "init_app",
     "parsed_json",
     "parsed_query",
+    "posted_as_json_from_here",
     "spec",
 ]
 
@@ -82,6 +84,19 @@ def parsed_json[M: BaseModel](model: type[M]) -> M:
 def parsed_query[M: BaseModel](model: type[M]) -> M:
     """Return the request's query string as `@spec.validate(query=model)` parsed it."""
     return _parsed("query", model)
+
+
+def posted_as_json_from_here() -> bool:
+    """Whether a POST from a signed-in person's browser is JSON, and not from another site's page.
+
+    The login is a cookie, which a browser sends with another site's form too. A form can't say it is
+    application/json (SpecTree would read a text/plain one as an empty body), and a script that says so is held back
+    by the browser's preflight, which nothing here answers for the settings site. Where the browser says what sent
+    the request (Sec-Fetch-Site), it has to be this site's own page as well.
+    """
+    return (
+        request.mimetype == "application/json" and request.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+    )
 
 
 def _describe(errors: list[dict[str, Any]]) -> str:

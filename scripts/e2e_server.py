@@ -11,6 +11,9 @@ What differs from the local settings site (scripts/dev_server.py):
   and so is the limit on screens waiting unpaired, as many tests leave theirs so.
 - Nothing outside is reached (`responses` answers every request the broker makes): the location step's postcodes,
   ZIP codes and stops are the few below, and a request to anywhere else fails at once.
+- The phone wizard is a stand-in. GitHub's releases are answered here (WIZARDS says how for each tag), every archive's
+  attestation holds up, and the unpacked bundles are served at /wizard/<tag>/ by the server itself, as Caddy serves
+  them on a host.
 - Spotify's sign-in page is a stand-in here (/__e2e__/spotify/authorize), which sends the phone straight back as
   Spotify does once the person has answered: signed in, or refused where the browser's `e2e_spotify` cookie says
   "declines". A browser test can't answer for Spotify itself, as Playwright doesn't intercept a redirect's target.
@@ -19,11 +22,14 @@ Usage: uv run python scripts/e2e_server.py [--port 5100]
 """
 
 import argparse
+import io
 import json
 import os
 import re
 import sys
+import tarfile
 import tempfile
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -31,15 +37,15 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 import responses
 from countdown_api import fixtures
-from flask import Blueprint, redirect, request
+from flask import Blueprint, current_app, redirect, request, send_from_directory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from broker.clients import zippopotam
+from broker.clients import attestations, zippopotam
 from broker.clients.postcodes_io import API_BASE as POSTCODES_IO
 from broker.clients.tfl import API_BASE as TFL
-from broker.routes import setup_location
-from broker.services import geoip, registration, spotify_sign_in
+from broker.routes import setup_api
+from broker.services import geoip, registration, spotify_sign_in, wizard_bundles
 from broker.services.pair_throttle import PairThrottle
 from scripts.dev_server import make_app
 from tests import los_angeles, new_york
@@ -114,7 +120,18 @@ LONDON = {
     "latitude": 51.50853,
     "longitude": -0.12574,
 }
-Answer = tuple[int, dict[str, str], str]
+# The releases a test's touchscreen may say it runs, and how GitHub answers for each one's wizard: with the archive,
+# never (the phone waits), or with a failure the first time and the archive the next (Try again). Any other tag has
+# no such release.
+WIZARDS = {"v1.0.0": "there", "v1.0.1": "never", "v1.0.2": "second-try"}
+WIZARD_PAGE = (
+    b'<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    b'<meta name="viewport" content="width=device-width, initial-scale=1"><title>Phone wizard</title></head>'
+    b"<body><main><h1>Phone wizard stand-in</h1></main></body></html>"
+)
+# How long the answer that never comes is held: longer than any test waits for it.
+NEVER_S = 120
+Answer = tuple[int, dict[str, str], str | bytes]
 
 
 def _close(a: float, b: float) -> bool:
@@ -161,6 +178,33 @@ def _zip_code(asked: PreparedRequest) -> Answer:
     return _json({"places": [place]}) if place else _json({}, 404)
 
 
+def _wizard_archive() -> bytes:
+    """Return a wizard's archive as a release publishes it: the built site at its top, here one page."""
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+        page = tarfile.TarInfo("index.html")
+        page.size = len(WIZARD_PAGE)
+        tar.addfile(page, io.BytesIO(WIZARD_PAGE))
+    return packed.getvalue()
+
+
+_asked_for: set[str] = set()
+
+
+def _wizard(asked: PreparedRequest) -> Answer:
+    """Answer for a release's wizard archive, as GitHub does, each tag as WIZARDS says."""
+    tag = str(asked.url).rsplit("/", 2)[1]
+    how = WIZARDS.get(tag)
+    first = tag not in _asked_for
+    _asked_for.add(tag)
+    if how == "never":
+        threading.Event().wait(NEVER_S)
+        return 504, {}, ""
+    if how == "there" or (how == "second-try" and not first):
+        return 200, {"Content-Type": "application/gzip"}, _wizard_archive()
+    return (503 if how else 404), {}, ""
+
+
 def answer_for_outside(geodata: Path) -> None:
     """Stand in for everything outside the broker that its pages ask, for as long as the server runs.
 
@@ -176,9 +220,12 @@ def answer_for_outside(geodata: Path) -> None:
     outside.add_callback(responses.GET, f"{TFL}/StopPoint", callback=_stops_near)
     zip_url = re.escape(zippopotam.LOOKUP_URL).replace(re.escape("{zip}"), r"\d{5}")
     outside.add_callback(responses.GET, re.compile(zip_url), callback=_zip_code)
+    outside.add_callback(responses.GET, re.compile(re.escape(wizard_bundles.RELEASES) + "/.+"), callback=_wizard)
     outside.start()
     mock.patch.object(geoip, "place_near", lambda *position: geoip.Located("London", *position)).start()
-    mock.patch.object(setup_location.weather, "search_places", return_value=[LONDON]).start()
+    mock.patch.object(setup_api.weather, "search_places", return_value=[LONDON]).start()
+    # Whether an archive is the release's own is GitHub's and Sigstore's to say: here every one is.
+    mock.patch.object(attestations, "verify", return_value=None).start()
 
 
 stand_ins = Blueprint("e2e", __name__, url_prefix="/__e2e__")
@@ -192,6 +239,15 @@ def spotify_authorize() -> ResponseReturnValue:
     return redirect(f"{request.args['redirect_uri']}?{urlencode({'state': request.args['state']} | answer)}")
 
 
+wizards = Blueprint("e2e_wizards", __name__)
+
+
+@wizards.get("/wizard/<tag>/")
+def wizard(tag: str) -> ResponseReturnValue:
+    """Serve an unpacked wizard's page, as Caddy does on a host (docker-compose.yml)."""
+    return send_from_directory(Path(current_app.config["WIZARD_ROOT"]) / tag, "index.html")
+
+
 def main() -> None:
     """Start the broker for the browser tests."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -200,11 +256,13 @@ def main() -> None:
 
     geodata = Path(tempfile.mkdtemp(prefix="countdown-e2e-geodata-"))
     os.environ["GEODATA_DIR"] = str(geodata)
+    os.environ["WIZARD_ROOT"] = tempfile.mkdtemp(prefix="countdown-e2e-wizard-")
     app = make_app(args.port, environment="prod")
     for throttle in ("pair_throttle", "register_throttle"):
         app.extensions[throttle] = PairThrottle(max_events=NO_LIMIT)
     mock.patch.object(registration, "MAX_UNPAIRED_SCREENS", NO_LIMIT).start()
     app.register_blueprint(stand_ins)
+    app.register_blueprint(wizards)
     stand_in = f"http://127.0.0.1:{args.port}/__e2e__/spotify/authorize"
     mock.patch.object(spotify_sign_in, "AUTHORIZE_URL", stand_in).start()
     answer_for_outside(geodata)

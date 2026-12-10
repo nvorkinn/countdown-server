@@ -1,10 +1,12 @@
 """A new touchscreen's setup on its owner's phone, as one visit from a single QR code.
 
-The touchscreen shows one code: the pairing page with its token. Once the owner has signed in and the screen is theirs,
-their phone goes on to /device/<id>/setup, which sends it through the rest. There are two ways that runs.
+The touchscreen shows one code: the pairing page with its token and the version it runs. Once the owner has signed in
+and the screen is theirs, their phone goes on to /device/<id>/setup, which sends it to that version's phone wizard
+(services/wizard_bundles.py): the-max-mix's own pages, served here, which ask this module where the setup stands and
+act on it through the wizard's API (routes/setup_api.py).
 
-A touchscreen that reports on its own setup (PUT /api/devices/setup, `report`) takes part in a setup both screens show
-in step. It has a row (TouchscreenSetup) from its first report, which it sends as soon as it has registered, with the
+The touchscreen reports on its own setup (PUT /api/devices/setup, `report`), so that it and the phone show the same
+step. It has a row (TouchscreenSetup) from its first report, which it sends as soon as it has registered, with the
 PKCE challenge for its first person's Spotify sign-in. The step (`status`, the contract's SetupStep) is the first of
 these not done:
 
@@ -18,14 +20,9 @@ these not done:
 5. `location`: the owner has said on the phone where it is, or skipped that (`location_done`).
 6. `presence`: the phone is paired over Bluetooth, which the touchscreen reports.
 7. `done`: all of those, or the touchscreen has reported that it finished.
-
-A touchscreen that has never reported is set up as before (`next_step`): the phone goes to whatever the touchscreen
-has asked for next, its Spotify sign-in and then its Soloist key page, waits between them, and is done once a key is
-saved.
 """
 
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 
 from countdown_api.models import SetupReport, SetupStatus, SetupStep
 from countdown_api.models import SpotifySignIn as SignInAnswer
@@ -36,23 +33,21 @@ from broker.models import Device, SoloistCode, SoloistKey, SpotifySignIn, Touchs
 from broker.services import spotify_sign_in
 from broker.services.soloist import is_paired_touchscreen
 
-type Step = tuple[Literal["spotify"], str] | tuple[Literal["soloist"], str] | tuple[Literal["waiting", "done"], None]
-
 # How long the phone waits, back from Spotify, for the touchscreen to take the code and ask for its person's Soloist
 # key code: a few seconds as a rule. Past it something went wrong on the touchscreen, and the phone signs in again.
 ANSWER_WAIT = timedelta(seconds=60)
 
 
 def follows(device_id: str) -> bool:
-    """Whether the touchscreen reports on its own setup, so that it and the phone show the same step."""
+    """Whether the touchscreen has reported on its own setup, so that it and the phone show the same step."""
     return db.session.get(TouchscreenSetup, device_id) is not None
 
 
 def in_setup(device_id: str) -> bool:
     """Whether the touchscreen is still being set up.
 
-    One that reports on its setup is until it says it has finished. Any other is while someone owns it and nobody on
-    it has a Soloist key yet.
+    One that reports on its setup is until it says it has finished. One that has reported nothing (yet) is while
+    someone owns it and nobody on it has a Soloist key.
     """
     device = db.session.get(Device, device_id)
     if device is None or not is_paired_touchscreen(device):
@@ -62,27 +57,10 @@ def in_setup(device_id: str) -> bool:
     return not _has_key(device_id)
 
 
-def next_step(device_id: str) -> Step:
-    """Return where the owner's phone goes next for a touchscreen that doesn't report on its setup.
-
-    A sign-in id, a Soloist code, or that it waits or is done.
-    """
-    if not in_setup(device_id):
-        # Paired by now (the page is its owner's), so with a key: or an e-paper screen, with nothing more to do.
-        return "done", None
-    sign_in = _open_sign_in(device_id, unanswered=True)
-    if sign_in is not None:
-        return "spotify", sign_in.id
-    code = _open_code(device_id)
-    if code is not None:
-        return "soloist", code
-    return "waiting", None
-
-
 def report(device: Device, reported: SetupReport) -> None:
     """Keep what a touchscreen reports of its own setup, and commit: each field sent, the rest as they were.
 
-    Its first report makes it one that takes part. `finished` is kept as when it first said so.
+    Its first report makes its row. `finished` is kept as when it first said so.
     """
     setup = device.setup
     if setup is None:
@@ -107,7 +85,7 @@ def report(device: Device, reported: SetupReport) -> None:
 
 
 def status(device: Device, redirect_uri: str) -> SetupStatus | None:
-    """Return where the touchscreen's setup stands (the contract's SetupStatus); None for one that doesn't report.
+    """Return where the touchscreen's setup stands (the contract's SetupStatus); None for one that has reported nothing.
 
     `redirect_uri` is the settings site's Spotify callback, as the touchscreen is told it with a sign-in.
     """
@@ -135,7 +113,7 @@ def step_of(device: Device) -> SetupStep:  # noqa: PLR0911 -- a return per step
     """Return the step a touchscreen that reports on its setup is at: the first not done (see the module's list)."""
     setup = device.setup
     if setup is None:  # pragma: no cover -- callers ask only for one that reports
-        msg = "the touchscreen doesn't report on its setup"
+        msg = "the touchscreen has reported nothing of its setup"
         raise ValueError(msg)
     if setup.finished_at is not None:
         return "done"
