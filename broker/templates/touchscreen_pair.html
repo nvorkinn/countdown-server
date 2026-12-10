@@ -6,6 +6,8 @@
 {% block heading %}Connect your device{% endblock %}
 
 {% block content %}
+{#- The code's box doesn't ask for the focus, as pair.html's does: this page always comes with a token, so the form
+    shows only once the token has failed, and whether the box had the focus by then was down to timing. #}
 <div class="step" id="waiting" hidden>
     <div class="spinner" aria-hidden="true"></div>
     <h2 class="lead">Connecting to your device…</h2>
@@ -23,7 +25,7 @@
     <form class="panel" method="POST" action="{{ url_for('pages.add_screen') }}" id="code-form">
         <input type="text" name="code" class="input is-code" maxlength="6" autocomplete="off"
                autocapitalize="characters" placeholder="ABC123" value="{{ code }}" aria-labelledby="code-title"
-               required autofocus>
+               required>
         <button type="submit" class="button">Connect</button>
     </form>
 </div>

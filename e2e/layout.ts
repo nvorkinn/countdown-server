@@ -4,9 +4,8 @@
 import type { Page } from "@playwright/test";
 
 /** Return what is wrong with the page's layout as it stands, one line a fault; [] for a sound page. */
-export function layoutFaults(page: Page, { fits = false }: { fits?: boolean | number } = {}): Promise<string[]> {
-    return page.evaluate(fitsFrom => {
-        const buttonInView = fitsFrom === true || (typeof fitsFrom === "number" && window.innerHeight >= fitsFrom);
+export function layoutFaults(page: Page, { fits = false } = {}): Promise<string[]> {
+    return page.evaluate(buttonInView => {
         const faults: string[] = [];
         const TOLERANCE = 1;
         const describe = (element: Element) => {
