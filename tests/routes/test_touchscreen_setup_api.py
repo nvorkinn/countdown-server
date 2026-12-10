@@ -113,28 +113,15 @@ def _tfl_finds(*stop_points):
 
 
 def _tfl_has(stops):
-    """Have TfL find the contract's stops (NearbyStopResult each) near a position."""
+    """Have TfL find the contract's stops (NearbyStopResult each) near a position, a station by TfL's own name."""
     _tfl_finds(
         *(
-            _tube(stop["id"], stop["name"], stop["distance"], *stop["lines"])
+            _tube(stop["id"], f"{stop['name']} Underground Station", stop["distance"], *stop["lines"])
             if stop["mode"] == "tube"
             else _bus(stop["id"], stop["name"], stop["letter"], stop["distance"], *stop["lines"])
             for stop in stops
         )
     )
-
-
-def _but_for_wording(answer):
-    """Return a postcode's answer without what the server words in its own way for one of TfL's stops.
-
-    Its subtitle ("Underground • Northern"), and a Tube station's name, which the server answers without its
-    "Underground Station" (clients/tfl.py) where the contract's example has TfL's own.
-    """
-
-    def plain(stop):
-        return stop | {"subtitle": "", "name": stop["name"].removesuffix(" Underground Station")}
-
-    return answer | {kind: [plain(stop) for stop in answer[kind]] for kind in ("stations", "bus_stops")}
 
 
 def _tube(naptan_id, name, distance, *lines):
@@ -278,8 +265,8 @@ def test_a_postcode_answers_where_it_is_and_the_stations_and_bus_stops_near_it(c
 
     # The contract's example: the postcode as GET /api/postcodes/lookup answers it, and the stops as GET
     # /api/stops/near does, the stations apart from the bus stops and each nearest first. Nothing is saved yet.
-    _is_the_contracts(answer, SetupPostcodeAnswer, LONDON)
-    assert _but_for_wording(answer) == _but_for_wording(LONDON)
+    SetupPostcodeAnswer.model_validate(answer)
+    assert answer == LONDON
     assert _status(client).step == "location"
 
 
