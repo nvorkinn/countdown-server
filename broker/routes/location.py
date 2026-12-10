@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel
 from broker.api_docs import ErrorBody, Response, parsed_json, parsed_query, spec
 from broker.auth import require_paired_device_or_user
 from broker.clients import kartverket, postcodes_io, zippopotam
-from broker.services import stops, us_zips
+from broker.services import setup_location, stops, us_zips
 from broker.services.postcodes import normalize_postcode, postcode_country
 
 if TYPE_CHECKING:
@@ -119,64 +119,26 @@ def _postcodes_near(latitude: float, longitude: float, accuracy: float) -> list[
     query=PostcodeQuery,
     resp=Response(HTTP_200=Postcode, HTTP_400=ErrorBody, HTTP_404=ErrorBody, HTTP_502=ErrorBody),
 )
-def lookup_postcode() -> ResponseReturnValue:  # noqa: PLR0911 -- an answer per way it can end
+def lookup_postcode() -> ResponseReturnValue:
     """Return where the UK or Norwegian ?postcode=, or the US ZIP code, is (the contract's Postcode).
 
     400 for one that's neither, 404 for one that doesn't exist (or has no position), 502 if its source couldn't be
-    asked.
+    asked. The lookup is the one a touchscreen's setup answers a postcode from too (setup_location.postcode_place).
     """
     postcode = normalize_postcode(parsed_query(PostcodeQuery).postcode)
     if not postcode:
         return jsonify(error="send a UK or Norwegian postcode, or a US ZIP code"), 400
-    if postcode_country(postcode) == "US":
-        return _lookup_zip(postcode)
-    if postcode_country(postcode) == "NO":
-        try:
-            found = kartverket.postcode_position(postcode)
-        except kartverket.AddressLookupUnavailableError:
-            return jsonify(error="couldn't ask Kartverket"), 502
-        if found is None:
-            return jsonify(error="no such postcode"), 404
-        return jsonify(
-            postcode=postcode,
-            latitude=found["latitude"],
-            longitude=found["longitude"],
-            country="Norway",
-            region=None,
-            admin_district=found["municipality"],
-        )
     try:
-        found = postcodes_io.lookup(postcode)
+        found = setup_location.postcode_place(postcode)
+    except kartverket.AddressLookupUnavailableError:
+        return jsonify(error="couldn't ask Kartverket"), 502
     except postcodes_io.PostcodesUnavailableError:
         return jsonify(error="couldn't ask postcodes.io"), 502
-    if found is None:
-        return jsonify(error="no such postcode"), 404
-    return jsonify(
-        postcode=found["postcode"],
-        latitude=found["latitude"],
-        longitude=found["longitude"],
-        country=found.get("country") or "",
-        region=found.get("region"),
-        admin_district=found.get("admin_district"),
-    )
-
-
-def _lookup_zip(zip_code: str) -> ResponseReturnValue:
-    """Return where a US ZIP code is (Zippopotam.us), with its county (the Census's); 404 or 502 as lookup_postcode."""
-    try:
-        found = zippopotam.lookup(zip_code)
     except zippopotam.ZipLookupUnavailableError:
         return jsonify(error="couldn't look the ZIP code up"), 502
     if found is None:
-        return jsonify(error="no such ZIP code"), 404
-    return jsonify(
-        postcode=zip_code,
-        latitude=found["latitude"],
-        longitude=found["longitude"],
-        country="United States",
-        region=None,
-        admin_district=us_zips.county(zip_code),
-    )
+        return jsonify(error="no such ZIP code" if postcode_country(postcode) == "US" else "no such postcode"), 404
+    return jsonify(found)
 
 
 @bp.get("/api/stops/near")

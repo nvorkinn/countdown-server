@@ -9,14 +9,15 @@ from unittest.mock import patch
 
 import pytest
 import responses
-from countdown_api.models import NearbyPostcode, NearbyStopResult, Postcode
+from countdown_api import fixtures
+from countdown_api.models import NearbyPostcode, NearbyStopResult, Postcode, SetupPostcodeAnswer
 
 from broker.clients.zippopotam import LOOKUP_URL
 from broker.db import db
 from broker.models import DeviceConfig
 from broker.services import renderer_config, us_zips
 from tests import new_york
-from tests.routes.test_touchscreen_setup_api import _post
+from tests.routes.test_touchscreen_setup_api import _is_the_contracts, _post
 from tests.routes.test_touchscreen_setup_status import _following, _key_saved, _report
 
 TIMES_SQUARE_ZIP = {
@@ -148,29 +149,43 @@ def test_the_stop_search_lists_new_york_stations_after_londons_and_norways(devic
 
 
 @responses.activate
-def test_a_setups_zip_code_offers_its_subway_stations_with_their_bullets(app, client, at_location, tmp_path):
+def test_a_setups_zip_code_offers_its_subway_stations_and_no_bus_stop(app, client, at_location, tmp_path):
     app.config["GEODATA_DIR"] = str(new_york.write(tmp_path))
     responses.get(LOOKUP_URL.format(zip="10036"), json=TIMES_SQUARE_ZIP)
 
     answer = _post(client, at_location, "postcode", {"postcode": "10036-1234"})
 
-    assert (answer["us"], answer["subway"], answer["lametro"]) == (True, True, False)
-    assert answer["place"]["postcode"] == "10036"
-    # Times Sq's two stations; Grand Central's is over a walk away from the ZIP code's place.
-    assert len(answer["stations"]) == 2
-    assert all(station["id"].startswith("MTA:") and station["bullets"] for station in answer["stations"])
-    lines = [line for station in answer["stations"] for line in station["lines"]]
-    assert {"name": "N", "background": "#f6bc26", "text": "#000000"} in lines
-    assert answer["bus_stops"] == []
+    # As the contract's example of a New York ZIP code: the ZIP code in its county, and the subway's stations.
+    _is_the_contracts(answer, SetupPostcodeAnswer, fixtures.load("setup_wizard.json")["new_york_stops"])
+    assert answer["postcode"] == {
+        "postcode": "10036",
+        "latitude": 40.7597,
+        "longitude": -73.9918,
+        "country": "United States",
+        "region": None,
+        "admin_district": "New York County",
+    }
+    # Times Sq's two stations, nearest first; Grand Central's is over a walk away from the ZIP code's place.
+    stations = answer["stations"]
+    assert sorted((station["id"], station["source"], station["mode"]) for station in stations) == [
+        ("MTA:127", "mta", "subway"),
+        ("MTA:R16", "mta", "subway"),
+    ]
+    assert all(station["value"] == {"source": "mta", "id": station["id"]} for station in stations)
+    assert [station["distance"] for station in stations] == sorted(station["distance"] for station in stations)
+    assert "N" in [line for station in stations for line in station["lines"]]
+    assert (answer["bus_stops"], answer["saved"]) == ([], None)
 
 
 @responses.activate
 def test_a_setups_save_in_new_york_saves_the_zip_code_and_its_stations(app, client, at_location, tmp_path):
     app.config["GEODATA_DIR"] = str(new_york.write(tmp_path))
 
-    answer = _post(client, at_location, "save", {"postcode": "10036", "stop_ids": ["MTA:127", "MTA:R16"]})
+    stops = [{"source": "mta", "id": "MTA:127"}, {"source": "mta", "id": "MTA:R16"}]
 
-    assert answer["saved"]["stop_count"] == 2
+    answer = _post(client, at_location, "save", {"postcode": "10036", "stops": stops})
+
+    assert answer == {"postcode": "10036", "place": None, "stop_count": 2}
     with app.app_context():
         config = db.session.get_one(DeviceConfig, at_location)
         assert (config.postcode, config.tfl_stop_ids) == ("10036", ["MTA:127", "MTA:R16"])

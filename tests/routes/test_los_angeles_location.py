@@ -9,8 +9,9 @@ from datetime import datetime
 
 import pytest
 import responses
+from countdown_api import fixtures
 from countdown_api import keys as store_keys
-from countdown_api.models import NearbyStopResult, StopSearchResult
+from countdown_api.models import NearbyStopResult, SetupPostcodeAnswer, StopSearchResult
 
 from broker.clients.zippopotam import LOOKUP_URL
 from broker.db import db
@@ -19,7 +20,7 @@ from broker.services import panels, renderer_config, stops
 from tests import los_angeles, new_york
 from tests.routes.test_new_york_panels import MTA_ALERTS, NWS
 from tests.routes.test_touchscreen_panels import PANELS, _stored
-from tests.routes.test_touchscreen_setup_api import _post
+from tests.routes.test_touchscreen_setup_api import _is_the_contracts, _post
 from tests.routes.test_touchscreen_setup_status import _following, _key_saved, _report
 from tests.routes.test_touchscreens import _auth, _paired
 
@@ -117,34 +118,39 @@ def test_the_stop_search_lists_la_stops_after_new_yorks(device):
 
 
 @responses.activate
-def test_a_setups_zip_code_offers_metros_stations_in_line_colours_and_bus_stops_plain(client, at_location):
+def test_a_setups_zip_code_offers_metros_rail_stations_and_bus_stops(client, at_location):
     responses.get(LOOKUP_URL.format(zip="90017"), json=DOWNTOWN_ZIP)
 
     answer = _post(client, at_location, "postcode", {"postcode": "90017"})
 
-    # LA Metro's, to be credited as the data's source; not New York's subway.
-    assert (answer["us"], answer["subway"], answer["lametro"]) == (True, False, True)
-    # The three nearest stations and five nearest bus stops, the stations without "Station".
+    # As the contract's example of a Los Angeles ZIP code: LA Metro's, by each stop's source; not New York's subway.
+    _is_the_contracts(answer, SetupPostcodeAnswer, fixtures.load("setup_wizard.json")["los_angeles_stops"])
+    assert (answer["postcode"]["postcode"], answer["postcode"]["country"]) == ("90017", "United States")
     stations, bus_stops = answer["stations"], answer["bus_stops"]
-    assert [station["id"].startswith("LAMETRO:rail:") for station in stations] == [True] * 3
-    assert [stop["id"].startswith("LAMETRO:bus:") for stop in bus_stops] == [True] * 5
-    assert "7th Street / Metro Center" in [station["name"] for station in stations]
-    assert all(station["bullets"] for station in stations)
-    lines = [line for station in stations for line in station["lines"]]
-    assert {"name": "E", "background": "#fdb913", "text": "#000000"} in lines
+    assert {stop["source"] for stop in stations + bus_stops} == {"lametro"}
+    # The three nearest stations and five nearest bus stops, each as Metro names it and nearest first.
+    assert [(stop["id"].startswith("LAMETRO:rail:"), stop["mode"]) for stop in stations] == [(True, "metro")] * 3
+    assert [(stop["id"].startswith("LAMETRO:bus:"), stop["mode"]) for stop in bus_stops] == [(True, "bus")] * 5
+    for kind in (stations, bus_stops):
+        assert [stop["distance"] for stop in kind] == sorted(stop["distance"] for stop in kind)
+    metro_center = next(station for station in stations if station["name"] == "7th Street / Metro Center Station")
+    assert metro_center["value"] == {"source": "lametro", "id": metro_center["id"]}
+    assert "E" in metro_center["lines"]
     flower = next(stop for stop in bus_stops if stop["name"] == "Flower / 7th")
-    assert (flower["letter"], flower["plain"]) == ("SB", True)
-    assert "460" in [route for stop in bus_stops for route in stop["routes"]]
-    assert all(stop["plain"] for stop in bus_stops)
+    assert flower["letter"] == "SB"
+    assert "460" in [line for stop in bus_stops for line in stop["lines"]]
+    assert answer["saved"] is None
 
 
 @responses.activate
 def test_a_setups_save_in_los_angeles_saves_its_stops_and_pacific_time(app, client, at_location):
     stop_ids = ["LAMETRO:rail:80122S", "LAMETRO:bus:3674"]
 
-    answer = _post(client, at_location, "save", {"postcode": "90012", "stop_ids": stop_ids})
+    stops = [{"source": "lametro", "id": stop_id} for stop_id in stop_ids]
 
-    assert answer["saved"]["stop_count"] == 2
+    answer = _post(client, at_location, "save", {"postcode": "90012", "stops": stops})
+
+    assert answer == {"postcode": "90012", "place": None, "stop_count": 2}
     with app.app_context():
         config = db.session.get_one(DeviceConfig, at_location)
         assert config.tfl_stop_ids == stop_ids

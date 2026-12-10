@@ -281,6 +281,12 @@ sequenceDiagram
   the setup stands, and `/device/<id>/setup/api/...` to act (`broker/routes/setup_api.py`). Its POSTs are JSON and
   only from this site's own pages, so another site can't act for someone signed in. `/device/<id>/setup` stays the one
   address everything returns to (Spotify's callback, the Soloist key's page), and sends the phone back to the wizard.
+- **What those calls take and answer is the store contract's**, as the screens' API is: countdown-api's `store.yaml`
+  (the paths under `/device/{device_id}/setup/` and the `Setup…` schemas), with an example of each in its fixture
+  `setup_wizard.json`. The broker's routes are declared with the contract's models and the wizard is written against
+  the same file, so a change to either starts there. The location step answers data, in the shapes the kiosk's own
+  routes answer it (`NearbyPostcode`, `Postcode`, `NearbyStopResult`), and the wizard draws it: the lines' colours,
+  the distances, what a postcode is called.
 
 ## Steady state
 

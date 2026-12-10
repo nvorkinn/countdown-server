@@ -24,8 +24,6 @@ NEAR_METRES = 1500
 NEAR_STATIONS = 6
 # How many search results a query lists, best first.
 SEARCH_RESULTS = 15
-# A route the data has no colours for: the MTA's grey.
-FALLBACK_COLOURS = ("#808183", "#FFFFFF")
 
 
 @dataclass(frozen=True)
@@ -179,10 +177,3 @@ def route_ids(stop_ids: list[str]) -> set[str]:
         if (station := subway.stations.get(stop_id.removeprefix(PREFIX))) is not None
         for route_id in station.route_ids
     }
-
-
-def line_colours(bullet: str) -> tuple[str, str]:
-    """Return a bullet's colours as the MTA paints it: (background, text), the MTA's grey for one it doesn't know."""
-    subway = _subway()
-    route = next((r for r in subway.routes.values() if r.short_name == bullet), None) if subway else None
-    return (route.colour, route.text_colour) if route is not None else FALLBACK_COLOURS

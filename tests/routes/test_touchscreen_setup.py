@@ -6,6 +6,8 @@ until then (services/wizard_bundles.py, whose own tests are tests/services/test_
 """
 
 import pytest
+from countdown_api import fixtures
+from countdown_api.models import SetupWizardStatus
 
 from broker.db import db
 from broker.models import Device
@@ -18,6 +20,9 @@ from tests.routes.test_touchscreens import SECRET, _auth, _paired, _registered
 
 TAG = "v2.54.0-beta"
 VERSION = f"{TAG}+5e8c0aa1b2c3d4e5f60718293a4b5c6d7e8f9012"
+# The contract's examples of how a bundle stands (SetupWizardStatus), `wizard_ready` being TAG's for its own device.
+WIZARD = fixtures.load("setup_wizard.json")
+FETCHING, FAILED, NONE = WIZARD["wizard_fetching"], WIZARD["wizard_failed"], WIZARD["wizard_none"]
 
 
 @pytest.fixture
@@ -53,10 +58,20 @@ def _wizard_paired(app, client, version=VERSION):
 
 
 def _state(client, device_id, method="GET"):
-    response = client.open(f"/device/{device_id}/setup/wizard", method=method, json={} if method == "POST" else None)
+    """Ask how the touchscreen's wizard stands, or post to try again; return the answer, a SetupWizardStatus."""
+    body = WIZARD["empty"] if method == "POST" else None
+    response = client.open(f"/device/{device_id}/setup/wizard", method=method, json=body)
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+    SetupWizardStatus.model_validate(response.get_json())
     return response.get_json()
+
+
+def _ready(device_id):
+    """Return the contract's example of a bundle that is ready, as it is for this touchscreen."""
+    ready = WIZARD["wizard_ready"]
+    assert ready["url"] == f"/wizard/{TAG}/?device={WIZARD['device_id']}"
+    return ready | {"url": ready["url"].replace(WIZARD["device_id"], device_id)}
 
 
 # --- the version at pairing -----------------------------------------------------------------------
@@ -179,7 +194,7 @@ def test_with_its_bundle_unpacked_the_phone_goes_to_the_wizard(app, client, fetc
     assert response.status_code == 303
     assert response.headers["Location"] == f"/wizard/{TAG}/?device={device_id}"
     assert fetches == []
-    assert _state(client, device_id) == {"state": "ready", "url": f"/wizard/{TAG}/?device={device_id}"}
+    assert _state(client, device_id) == _ready(device_id)
 
 
 def test_without_it_the_fetch_starts_once_and_the_page_waits(app, client, fetches):
@@ -195,12 +210,12 @@ def test_without_it_the_fetch_starts_once_and_the_page_waits(app, client, fetche
     assert '<div class="step" id="wizardFailed" hidden>' in html
     assert f'"/device/{device_id}/setup/wizard"' in html
     # Asked again, by the page or by a second phone, it is the same fetch.
-    assert _state(client, device_id) == {"state": "fetching"}
+    assert _state(client, device_id) == FETCHING
     assert client.get(f"/device/{device_id}/setup").status_code == 200
     assert fetches == [TAG]
     # Once it is in place the page is told where to go, and the setup's address goes there itself.
     _unpacked(app)
-    assert _state(client, device_id) == {"state": "ready", "url": f"/wizard/{TAG}/?device={device_id}"}
+    assert _state(client, device_id) == _ready(device_id)
     assert client.get(f"/device/{device_id}/setup").status_code == 303
 
 
@@ -222,14 +237,14 @@ def test_a_fetch_that_failed_says_so_until_the_phone_tries_again(app, client, mo
     assert '<div class="step" id="wizardWait" hidden>' in html
     assert "Try again" in html
     # Neither the page's questions nor a reload fetch it again: only the button does.
-    assert _state(client, device_id) == {"state": "failed"}
+    assert _state(client, device_id) == FAILED
     assert client.get(f"/device/{device_id}/setup").status_code == 200
     assert attempts == [TAG]
-    assert _state(client, device_id, "POST") == {"state": "failed"}
+    assert _state(client, device_id, "POST") == FAILED
     assert attempts == [TAG, TAG]
     # No other version's wizard stands in, whatever else is unpacked.
     _unpacked(app, "v2.53.0")
-    assert _state(client, device_id) == {"state": "failed"}
+    assert _state(client, device_id) == FAILED
 
 
 def test_trying_again_is_json_from_the_sites_own_page(app, client, fetches):
@@ -252,8 +267,8 @@ def test_a_touchscreen_that_sent_no_version_is_to_be_updated(app, client, fetche
     assert "Your touchscreen needs an update." in html
     assert "scan the code on its screen again" in html
     assert '<div class="step" id="wizardWait" hidden>' in html
-    assert _state(client, device_id) == {"state": "none"}
-    assert _state(client, device_id, "POST") == {"state": "none"}
+    assert _state(client, device_id) == NONE
+    assert _state(client, device_id, "POST") == NONE
     assert fetches == []
 
 

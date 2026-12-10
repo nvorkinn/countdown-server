@@ -5,17 +5,18 @@ the touchscreen's local notices (the notice board) and its weather (the town at 
 are its arrivals. A postcode and a position say where someone lives: nothing here logs one.
 """
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from countdown_api.models import Arrivals, DepartureStop, NoticeBoard
+from countdown_api.models import Arrivals, NoticeBoard
 from flask import current_app
 
 from broker.clients import kartverket, postcodes_io, zippopotam
-from broker.services import config_sections, stops, weather_place
+from broker.services import config_sections, stops, us_zips, weather_place
 from broker.services.postcodes import normalize_postcode, postcode_country
 
 if TYPE_CHECKING:
+    from countdown_api.models import DepartureStop
+
     from broker.models import DeviceConfig
 
 # The longest postcode taken as typed: "SW1A  1AA" with a space or two to spare (the contract's lookupPostcode).
@@ -23,8 +24,6 @@ MAX_TYPED = 10
 # The most stations and bus stops offered, so the page stays short: the rest are for the settings.
 MOST_STATIONS = 5
 MOST_BUS_STOPS = 5
-# The most of a bus stop's routes shown, the rest counted ("+3").
-MOST_ROUTES = 6
 # The modes offered as stations: London's Tube, New York's subway and Los Angeles's Metro Rail.
 STATION_MODES = ("tube", "subway", "metro")
 # How many stops one save takes: every one a page offers, and no more.
@@ -39,17 +38,50 @@ class LookupUnavailableError(Exception):
     """The postcode's source (postcodes.io, Kartverket, Zippopotam.us) couldn't be asked."""
 
 
-@dataclass(frozen=True)
-class Place:
-    """A postcode in its canonical form, and where it is."""
-
-    postcode: str
-    latitude: float
-    longitude: float
+class NotStopsError(ValueError):
+    """The stops to save aren't ones the config takes (a stop's source isn't its id's); its text says why."""
 
 
-def find_postcode(typed: str) -> Place | None:
-    """Return where a UK or Norwegian postcode or a US ZIP code is, or None for one its source doesn't know.
+def postcode_place(postcode: str) -> dict[str, Any] | None:
+    """Return where a postcode in its canonical form is, as the contract's Postcode; None for one no source knows.
+
+    A UK postcode is postcodes.io's, a Norwegian one Kartverket's (its municipality as the district), and a US ZIP
+    code Zippopotam.us's, with its county (the Census's, us_zips). Raises the source's own error if it couldn't be
+    asked: postcodes_io.PostcodesUnavailableError, kartverket.AddressLookupUnavailableError or
+    zippopotam.ZipLookupUnavailableError.
+    """
+    country = postcode_country(postcode)
+    if country == "NO":
+        found = kartverket.postcode_position(postcode)
+        return _place(postcode, found, "Norway", None, found["municipality"]) if found is not None else None
+    if country == "US":
+        found = zippopotam.lookup(postcode)
+        if found is None:
+            return None
+        return _place(postcode, found, "United States", None, us_zips.county(postcode))
+    found = postcodes_io.lookup(postcode)
+    if found is None:
+        return None
+    return _place(
+        found["postcode"], found, found.get("country") or "", found.get("region"), found.get("admin_district")
+    )
+
+
+def _place(
+    postcode: str, found: dict[str, Any], country: str, region: str | None, admin_district: str | None
+) -> dict[str, Any]:
+    return {
+        "postcode": postcode,
+        "latitude": found["latitude"],
+        "longitude": found["longitude"],
+        "country": country,
+        "region": region,
+        "admin_district": admin_district,
+    }
+
+
+def find_postcode(typed: str) -> dict[str, Any] | None:
+    """Return where the postcode or ZIP code typed is (postcode_place), or None for one its source doesn't know.
 
     Raises NotAPostcodeError for anything that isn't one's shape, and LookupUnavailableError if its source couldn't
     be asked.
@@ -58,22 +90,13 @@ def find_postcode(typed: str) -> Place | None:
     if not postcode:
         raise NotAPostcodeError
     try:
-        if postcode_country(postcode) == "NO":
-            found = kartverket.postcode_position(postcode)
-        elif postcode_country(postcode) == "US":
-            found = zippopotam.lookup(postcode)
-        else:
-            found = postcodes_io.lookup(postcode)
-            postcode = found["postcode"] if found is not None else postcode
+        return postcode_place(postcode)
     except (
         kartverket.AddressLookupUnavailableError,
         postcodes_io.PostcodesUnavailableError,
         zippopotam.ZipLookupUnavailableError,
     ) as error:
         raise LookupUnavailableError from error
-    if found is None:
-        return None
-    return Place(postcode=postcode, latitude=found["latitude"], longitude=found["longitude"])
 
 
 def stops_near(latitude: float, longitude: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -94,11 +117,12 @@ def stops_near(latitude: float, longitude: float) -> tuple[list[dict[str, Any]],
     return stations, bus_stops
 
 
-def save(config: DeviceConfig, postcode: str, place: dict[str, Any] | None, stop_ids: list[str]) -> str | None:
-    """Write where the touchscreen is to its settings (not committed); return why it can't be saved, or None.
+def save(config: DeviceConfig, postcode: str, place: dict[str, Any] | None, ticked: list[DepartureStop]) -> str | None:
+    """Write where the touchscreen is to its settings (not committed); return why the postcode can't be, or None.
 
     The postcode is its notice board's. `place` is its weather's (as Open-Meteo has a place), kept as it was with
-    none. The stops are its arrivals, kept as they were with none picked. Raises config_sections.SectionUnavailableError
+    none. The stops ticked are its arrivals, as they were sent (the first MOST_STOPS of them), kept as they were with
+    none ticked. Raises NotStopsError for stops the arrivals don't take, and config_sections.SectionUnavailableError
     when the postcode can't be checked just now.
     """
     normalized = normalize_postcode(postcode)
@@ -109,10 +133,8 @@ def save(config: DeviceConfig, postcode: str, place: dict[str, Any] | None, stop
         return reason
     if place is not None:
         weather_place.store(config, place)
-    if stop_ids:
-        arrivals = Arrivals(
-            stops=[DepartureStop(source=stops.source_of(stop_id), id=stop_id) for stop_id in stop_ids[:MOST_STOPS]],
-            group_by_route=None,
-        )
-        return config_sections.set_section(config, "arrivals", arrivals)
+    if ticked:
+        arrivals = Arrivals(stops=ticked[:MOST_STOPS], group_by_route=None)
+        if (reason := config_sections.set_section(config, "arrivals", arrivals)) is not None:
+            raise NotStopsError(reason)
     return None
