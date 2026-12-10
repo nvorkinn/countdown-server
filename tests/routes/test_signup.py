@@ -1,6 +1,6 @@
 """The public sign-up at /pair: Pocket ID is mocked, and the device is linked when the new user first signs in."""
 
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import pytest
 import requests
@@ -8,7 +8,9 @@ import requests
 from broker.clients.pocket_id import PocketIdClient
 from broker.db import db
 from broker.models import Device, PairingCode, PendingPairing
-from broker.services import pairing
+from broker.services import pairing, wizard_bundles
+from tests.routes.test_pairing_token import token_for_secret
+from tests.routes.test_touchscreens import SECRET, _registered
 
 POCKET = "https://id.example.com"
 API_KEY = "admin-api-key-secret"
@@ -301,3 +303,134 @@ def test_the_form_links_returning_people_to_the_page_behind_the_login(anonymous_
     assert 'href="/pair/add?code=ABC234"' in with_code
     assert 'href="/pair/add"' in bare
     assert "Already have an account? Sign in" in bare
+
+
+# --- a touchscreen: the release its link says it runs ---------------------------------------------
+
+TAG = "v2.54.0"
+VERSION = f"{TAG}+5e8c0aa1b2c3d4e5f60718293a4b5c6d7e8f9012"
+ARRIVING = {"Remote-Sub": NEW_USER, "Remote-Name": "Ada Lovelace"}
+NEEDS_AN_UPDATE = '<div class="step" id="wizardNone">'
+
+
+@pytest.fixture
+def touchscreen(app, anonymous_client):
+    """Register the contract's touchscreen, unowned; return its pairing token and its id."""
+    device_id = _registered(app, anonymous_client)
+    return token_for_secret(SECRET), device_id
+
+
+def _tag(app, device_id):
+    with app.app_context():
+        return db.session.get_one(Device, device_id).wizard_tag
+
+
+def _back(response):
+    """Where Pocket ID sends the person once they have a passkey."""
+    assert response.status_code == 303
+    return parse_qs(urlparse(response.headers["Location"]).query)["redirect"]
+
+
+def test_the_sign_up_page_carries_the_release_the_link_names(anonymous_client, touchscreen):
+    token, _ = touchscreen
+
+    page = anonymous_client.get(f"/pair?t={token}&v={quote(VERSION)}").get_data(as_text=True)
+
+    # The tag, not what was sent; and the link for someone who has an account carries it too.
+    assert f'name="version" value="{TAG}"' in page
+    assert VERSION not in page
+    assert f"/pair/add?t={token}&amp;v={TAG}" in page
+
+
+@pytest.mark.parametrize("version", ["", "2.54.0", "v2.54", "../../etc", "v2.54.0/..", "<script>"])
+def test_the_sign_up_page_drops_a_version_that_is_no_release(anonymous_client, touchscreen, version):
+    page = anonymous_client.get(f"/pair?t={touchscreen[0]}&v={quote(version, safe='')}").get_data(as_text=True)
+
+    assert 'name="version"' not in page
+    assert "v=" not in page
+
+
+def test_signing_up_keeps_the_release_for_the_touchscreen_once_it_is_theirs(
+    app, anonymous_client, pocket, touchscreen, monkeypatch
+):
+    token, device_id = touchscreen
+    started = []
+    monkeypatch.setattr(wizard_bundles, "_start", lambda _app, tag: started.append(tag))
+
+    response = anonymous_client.post("/pair", data={"token": token, "version": VERSION, **FORM})
+
+    # Pocket ID sends them back to the rest of the touchscreen's setup.
+    assert _back(response) == [f"{SITE}/device/{device_id}/setup"]
+    # Held with the reservation, not on a device that isn't theirs yet.
+    with app.app_context():
+        assert db.session.get_one(PendingPairing, NEW_USER).wizard_tag == TAG
+    assert _tag(app, device_id) is None
+
+    arrived = anonymous_client.get(f"/device/{device_id}/setup", headers=ARRIVING)
+
+    with app.app_context():
+        assert db.session.get_one(Device, device_id).owner == NEW_USER
+    assert _tag(app, device_id) == TAG
+    # The wait for that release's wizard, which is being fetched: not "needs an update".
+    assert arrived.status_code == 200
+    assert started == [TAG]
+    assert NEEDS_AN_UPDATE not in arrived.get_data(as_text=True)
+
+
+def test_signing_up_by_code_keeps_the_release_too(app, anonymous_client, pocket, touchscreen):
+    _, device_id = touchscreen
+    with app.app_context():
+        code = pairing.issue_code(device_id)
+
+    response = anonymous_client.post("/pair", data={"code": code, "version": VERSION, **FORM})
+
+    assert _back(response) == [f"{SITE}/device/{device_id}/setup"]
+    anonymous_client.get("/device", headers=ARRIVING)
+    assert _tag(app, device_id) == TAG
+
+
+@pytest.mark.parametrize("version", [None, "", "2.54.0", "v2.54.0/../x", "v2.54.0-rc.1"])
+def test_signing_up_with_no_release_leaves_the_touchscreen_without_one(
+    app, anonymous_client, pocket, touchscreen, version
+):
+    token, device_id = touchscreen
+    data = {"token": token, **FORM} | ({"version": version} if version is not None else {})
+
+    assert anonymous_client.post("/pair", data=data).status_code == 303
+    page = anonymous_client.get(f"/device/{device_id}/setup", headers=ARRIVING)
+
+    assert _tag(app, device_id) is None
+    assert NEEDS_AN_UPDATE in page.get_data(as_text=True)
+
+
+def test_an_existing_email_is_sent_to_login_with_the_release(anonymous_client, pocket, touchscreen):
+    token, _ = touchscreen
+    pocket.create_status = 409
+
+    response = anonymous_client.post("/pair", data={"token": token, "version": VERSION, **FORM})
+
+    assert response.status_code == 409
+    assert f"{SITE}/pair/add?t={token}&amp;v={TAG}" in response.get_data(as_text=True)
+
+
+def test_a_sign_up_that_fails_keeps_the_release_on_the_form(anonymous_client, pocket, touchscreen):
+    token, _ = touchscreen
+
+    response = anonymous_client.post("/pair", data={"token": token, "version": VERSION, "name": "Ada", "email": "no"})
+
+    assert response.status_code == 400
+    assert f'name="version" value="{TAG}"' in response.get_data(as_text=True)
+
+
+def test_an_e_paper_screens_sign_up_goes_back_to_the_site_and_keeps_no_release(
+    app, anonymous_client, pocket, screen_token
+):
+    token, device_id = screen_token
+
+    response = anonymous_client.post("/pair", data={"token": token, "version": VERSION, **FORM})
+
+    assert _back(response) == [SITE]
+    anonymous_client.get("/device", headers=ARRIVING)
+    with app.app_context():
+        assert db.session.get_one(Device, device_id).owner == NEW_USER
+    assert _tag(app, device_id) is None

@@ -256,6 +256,10 @@ sequenceDiagram
   and keeps it only if it has a release's shape (`vX.Y.Z`, or a `-beta` of it). The folder and the address are built
   from that tag (`broker/services/wizard_bundles.py`). A touchscreen that says no such version gets a page asking for
   it to be updated and scanned again: no other version's wizard stands in.
+- **Signing up on the way keeps the version.** The sign-up page (`/pair`) takes the same `?v=`, checks it the same
+  way and keeps the tag with the reservation (`pending_pairings.wizard_tag`); the touchscreen takes it when its new
+  owner first arrives signed in, and Pocket ID sends them back to `/device/<id>/setup`, not to the settings. The
+  links through the login (for someone who has an account) carry `v` on to `/pair/add`.
 - **A bundle is verified before it is unpacked** (`broker/clients/attestations.py`). GitHub's attestations API is asked
   for the archive's SHA-256 (public, no token), and one of its attestations has to hold up: a Sigstore bundle that
   verifies against the public-good trust root (the `sigstore` library), whose certificate was issued to GitHub Actions
