@@ -1,5 +1,6 @@
-// The Soloist key's page (soloist.html) and its Paste button (static/soloist_paste.js), and the Close buttons the
-// last pages end on.
+// The Soloist key's page (soloist.html) and its Paste button (static/soloist_paste.js), through a real clipboard and
+// the server that saves the key. What the button does with a clipboard it can't read, or where there is none, is
+// tests/browser/soloist_paste.test.cjs's.
 import { CONTRACT, expect, test } from "./wizard";
 
 const KEY = CONTRACT.soloist_key.api_key;
@@ -18,54 +19,3 @@ test("Paste takes the key from the clipboard and saves it in one tap", async ({ 
     await expect(page).toHaveURL(touchscreen.setupUrl);
     expect((await touchscreen.status()).step).toBe("soloist_sign_in");
 });
-
-test("a clipboard the browser won't let the page read says to paste by hand", async ({ page, touchscreen }) => {
-    await touchscreen.reach("soloist_key");
-    await page.goto(touchscreen.keyPage);
-    await page.evaluate(() => {
-        navigator.clipboard.readText = () => Promise.reject(new DOMException("refused", "NotAllowedError"));
-    });
-
-    await page.getByRole("button", { name: "Paste" }).click();
-
-    await expect(page.getByText("Couldn't read the clipboard. Paste into the box instead.")).toBeVisible();
-    await expect(page.getByLabel("API key")).toBeFocused();
-});
-
-test("where no page may read the clipboard there is only Save key", async ({ page, touchscreen }) => {
-    await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
-    await touchscreen.reach("soloist_key");
-
-    await page.goto(touchscreen.keyPage);
-
-    await expect(page.getByRole("button", { name: "Save key" })).not.toContainClass("is-quiet");
-    await expect(page.getByRole("button", { name: "Paste" })).toBeHidden();
-});
-
-test("a key pasted by hand is saved", async ({ page, touchscreen }) => {
-    await touchscreen.reach("soloist_key");
-    await page.goto(touchscreen.keyPage);
-
-    await page.getByLabel("API key").fill(KEY);
-    await page.getByRole("button", { name: "Save key" }).click();
-
-    await expect(page).toHaveURL(touchscreen.setupUrl);
-    expect((await touchscreen.status()).step).toBe("soloist_sign_in");
-});
-
-for (const [name, open] of [
-    ["the end of the setup", () => "/pair/done"],
-    ["Spotify's sign-in", (touchscreen: { spotifySignIn: () => Promise<string> }) => touchscreen.spotifySignIn()],
-] as const) {
-    test(`Close on ${name} goes when the browser won't close the page`, async ({ page, touchscreen }) => {
-        await touchscreen.reach("done");
-        await page.goto(await open(touchscreen));
-        const close = page.getByRole("button", { name: "Close" });
-        await expect(close).toBeVisible();
-
-        await close.click();
-
-        // A page a QR scan opened is one the browser won't close, so the button can't either.
-        await expect(close).toBeHidden();
-    });
-}

@@ -28,45 +28,8 @@
     <p class="note">Update the touchscreen, then scan the code on its screen again.</p>
 </div>
 
-<script>
-    // Ask how the wizard stands every second and a half, and go to it once it is there. A question that gets no
-    // answer is asked again: the phone may be between networks.
-    (() => {
-        const statusUrl = {{ url_for("pages.wizard_status", device_id=device_id)|tojson }};
-        const wait = document.getElementById("wizardWait");
-        const failed = document.getElementById("wizardFailed");
-        const none = document.getElementById("wizardNone");
-        const POLL_MS = 1500;
-
-        const show = state => {
-            wait.hidden = state !== "fetching" && state !== "ready";
-            failed.hidden = state !== "failed";
-            none.hidden = state !== "none";
-        };
-        const take = answer => {
-            show(answer.state);
-            if (answer.state === "ready" && answer.url) {
-                location.replace(answer.url);
-            } else if (answer.state === "fetching") {
-                setTimeout(ask, POLL_MS);
-            }
-        };
-        const ask = () => {
-            fetch(statusUrl, {headers: {Accept: "application/json"}})
-                .then(response => (response.ok ? response.json() : Promise.reject(new Error("not ok"))))
-                .then(take)
-                .catch(() => setTimeout(ask, POLL_MS));
-        };
-        document.getElementById("wizardRetry").addEventListener("click", () => {
-            show("fetching");
-            fetch(statusUrl, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})
-                .then(response => (response.ok ? response.json() : Promise.reject(new Error("not ok"))))
-                .then(take)
-                .catch(() => show("failed"));
-        });
-        if ({{ state|tojson }} === "fetching") {
-            setTimeout(ask, POLL_MS);
-        }
-    })();
-</script>
+{#- wizard_wait.js asks how the wizard stands while it is being fetched, goes to it once it is there, and has Try
+    again fetch it once more. It is told where to ask and how the wizard stood when this page was made. #}
+<script src="{{ url_for('static', filename='wizard_wait.js') }}"
+        data-status-url="{{ url_for('pages.wizard_status', device_id=device_id) }}" data-state="{{ state }}"></script>
 {% endblock %}

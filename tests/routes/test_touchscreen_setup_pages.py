@@ -15,6 +15,8 @@ from tests.routes.test_touchscreens import SECRET, _paired, _register
 STYLESHEET = "/static/touchscreen_setup.css"
 # Only base.html has the settings site's logo and its webfonts.
 SITE_MARKS = ("countdown-pill.svg", "fonts.googleapis.com")
+# The pairing page's script, the same one whichever look the page has.
+PAIR_SCRIPT = '<script src="/static/pair.js"'
 
 
 def _is_setup_look(html):
@@ -41,8 +43,8 @@ def test_the_pairing_page_for_a_registered_touchscreens_token_looks_like_its_set
     assert _is_setup_look(html)
     # The same page underneath: its words, its script and its fallback form.
     assert "Connecting to your device…" in html
-    assert "location.hash" in html
-    assert '+ "/setup"' in html
+    assert PAIR_SCRIPT in html
+    assert 'data-settings-url="/device"' in html
     assert 'action="/pair/add"' in html
     assert 'name="code"' in html
 
@@ -53,7 +55,7 @@ def test_the_pairing_page_for_an_e_paper_screens_token_looks_as_it_did(client, r
     html = _html(client.get(f"/pair/add?t={token_for_secret()}"))
 
     assert _is_site_look(html)
-    assert "location.hash" in html
+    assert PAIR_SCRIPT in html
 
 
 @pytest.mark.parametrize("query", ["", f"?t={token_for_secret()}", "?t=not-a-token", "?code=ABC234"])
