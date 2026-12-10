@@ -287,7 +287,9 @@ Caddy serves `/wizard/` itself, behind the login, from a volume the broker unpac
 check its build attestation (it was built by the-max-mix's own release workflow: `broker/clients/attestations.py`, with
 no token) and unpack it; meanwhile the phone sees a page that waits, and says so if that failed, with a button to try
 again. An unverified bundle is never unpacked, and no other version's wizard stands in. A touchscreen whose code says
-no version a release has is asked to be updated and scanned again.
+no version a release has is asked to be updated and scanned again. Someone who signs up on the way (`/pair?v=…`) keeps
+the tag with their reservation (`pending_pairings.wizard_tag`): the touchscreen takes it when it becomes theirs, and
+Pocket ID sends them back to `/device/<id>/setup`.
 
 The broker's own pages in that setup look like the setup the touchscreen is showing, not like the rest of the site
 (`templates/touchscreen_base.html`, `static/touchscreen_setup.css`): `/pair/add?t=` when the token is a registered

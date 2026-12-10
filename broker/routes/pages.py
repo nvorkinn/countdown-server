@@ -311,7 +311,8 @@ def pair() -> ResponseReturnValue:
     if request.method == "GET":
         code = request.args.get("code", "")
         code = code.strip().upper() if pairing.looks_like_code(code) else ""
-        return _render_signup(code=code, token=_pairing_token(request.args.get("t", "")))
+        tag = wizard_bundles.tag_of(request.args.get("v"))
+        return _render_signup(code=code, token=_pairing_token(request.args.get("t", "")), version=tag or "")
     return _sign_up()
 
 
@@ -325,12 +326,25 @@ def _site_url() -> str:
     return current_app.config["SITE_URL"] or url_for("pages.index", _external=True)
 
 
-def _render_signup(code: str = "", error: str | None = None, name: str = "", email: str = "", token: str = "") -> str:
-    # Behind the login, where the screen is paired from its token (or code) with no form.
-    signin_url = url_for("pages.add_screen", t=token or None, code=None if token else code or None)
+def _render_signup(  # noqa: PLR0913, PLR0917 -- what the form holds
+    code: str = "", error: str | None = None, name: str = "", email: str = "", token: str = "", version: str = ""
+) -> str:
+    # `version` is the release tag the link said a touchscreen runs (?v=, through wizard_bundles.tag_of), or "".
     return render_template(
-        "signup.html", code=code, error=error, name=name, email=email, token=token, signin_url=signin_url
+        "signup.html",
+        code=code,
+        error=error,
+        name=name,
+        email=email,
+        token=token,
+        version=version,
+        signin_url=_add_screen_url(token, code, version),
     )
+
+
+def _add_screen_url(token: str, code: str, version: str) -> str:
+    """Return /pair/add behind the login, where the screen is paired from its token (or code) with no form."""
+    return url_for("pages.add_screen", t=token or None, code=None if token else code or None, v=version or None)
 
 
 def _sign_up() -> ResponseReturnValue:  # noqa: PLR0911 -- one return per way the sign-up can end
@@ -357,19 +371,26 @@ def _sign_up() -> ResponseReturnValue:  # noqa: PLR0911 -- one return per way th
     token = _pairing_token(request.form.get("token", ""))
     name = " ".join(request.form.get("name", "").split())
     email = request.form.get("email", "").strip().lower()
+    # The release the link said a touchscreen runs, checked as the pairing page's is; the tag goes on, never the text.
+    tag = wizard_bundles.tag_of(request.form.get("version"))
+    site = _site_url().rstrip("/")
+    # A touchscreen's new owner comes back to the rest of its setup, as one who was signed in does.
+    touchscreen = pairing.touchscreen_to_sign_up_for(token, code)
+    return_to = site + url_for("pages.phone_setup", device_id=touchscreen) if touchscreen else _site_url()
     try:
-        url = signup.sign_up(pocket_id, code, name, email, _site_url(), token)
+        url = signup.sign_up(pocket_id, code, name, email, return_to, token, tag)
     except UserExistsError:
         # Back through the login to /pair/add, which pairs the screen from ?t= or ?code= with no typing.
-        target = url_for("pages.add_screen", t=token) if token else url_for("pages.add_screen", code=code)
-        login_url = _site_url().rstrip("/") + target
+        login_url = site + _add_screen_url(token, code, tag or "")
         return render_template("signup_exists.html", login_url=login_url), HTTPStatus.CONFLICT
     except signup.SignupError as e:
         if e.wrong_code:
             current_app.logger.warning("Wrong pairing code from %s", ip)
             if (lockout := pair_throttle.record(ip)) is not None:
                 return _too_many_attempts(lockout, _render_signup)
-        page = _render_signup(code="" if e.wrong_code else code, error=e.message, name=name, email=email, token=token)
+        page = _render_signup(
+            code="" if e.wrong_code else code, error=e.message, name=name, email=email, token=token, version=tag or ""
+        )
         return page, e.status
     return redirect(url, HTTPStatus.SEE_OTHER)
 

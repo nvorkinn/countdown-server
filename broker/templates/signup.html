@@ -22,6 +22,10 @@
         <input type="text" id="code" name="code" class="pairing-input" maxlength="6" autocomplete="off"
                autocapitalize="characters" placeholder="ABC123" value="{{ code }}" required {% if not code %}autofocus{% endif %}>
         {% endif %}
+        {% if version %}
+        {# The release a touchscreen's link said it runs, for its phone wizard. #}
+        <input type="hidden" name="version" value="{{ version }}">
+        {% endif %}
         <label for="name">Your name</label>
         <input type="text" id="name" name="name" class="search-input" maxlength="100" autocomplete="name"
                value="{{ name }}" required {% if code or token %}autofocus{% endif %}>

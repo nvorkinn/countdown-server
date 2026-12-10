@@ -142,6 +142,8 @@ class PendingPairing(Model):
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     device_id: Mapped[str] = mapped_column(ForeignKey("devices.device_id"))
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    # The release tag the sign-up's link said a touchscreen runs (Device.wizard_tag), kept until the device is theirs.
+    wizard_tag: Mapped[str | None] = mapped_column(String)
 
 
 class PairingCode(Model):
