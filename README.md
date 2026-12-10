@@ -446,7 +446,9 @@ python scripts/simulate_device.py --token    # prints the /pair URL instead
 To try the settings site without Redis, the login or a screen, `uv run python scripts/dev_server.py` starts it on a
 fresh database with an in-memory Redis, signed in as a user with an e-paper screen, an HD one and a touchscreen.
 
-**Tests, lint and types** (CI runs all three on every PR, the tests split into 3 shards with coverage to Codecov):
+**Tests, lint and types** (CI runs the tests and the lint on every PR, the tests split into 3 shards with coverage to
+Codecov; the type check, the browser tests and each image's build run on a PR only when it changes something they read,
+which `tests.yml`'s `changes` job lists, and always on main):
 
 ```bash
 uv run python -m pytest --cov=broker

@@ -17,6 +17,104 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which of the jobs below a pull request has something for. The tests always run; the browser tests (e2e), the type
+  # check (ty) and each image's build run only when the pull request changes something that job reads. Each filter
+  # lists what its job reads, so a job that starts reading another file gets that file here. Pushes to main and manual
+  # runs skip the filters and run everything, so main is always checked in full whatever a pull request's paths
+  # skipped. A skipped job counts as passed for the Global PR Status check.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # The action reads a pull request's changed files from GitHub's API, so nothing is checked out.
+      pull-requests: read
+    outputs:
+      e2e: ${{ github.event_name != 'pull_request' || steps.jobs.outputs.e2e == 'true' }}
+      ty: ${{ github.event_name != 'pull_request' || steps.jobs.outputs.ty == 'true' }}
+      # The image job's matrix: the images whose filters matched, or every image (a test keeps this list, the filters
+      # and the image job's config check to the same images).
+      images: >-
+        ${{ github.event_name != 'pull_request'
+        && '["caddy","fluent-bit","victoria-metrics","sqlite-web","broker"]'
+        || steps.images.outputs.changes }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: jobs
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            # The broker's pages, the tests that open them, the server Playwright starts (which builds on the dev
+            # server), and what installs either side.
+            e2e:
+              - '.github/workflows/tests.yml'
+              - 'broker/**'
+              - 'e2e/**'
+              - 'scripts/e2e_server.py'
+              - 'scripts/dev_server.py'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - '.tool-versions'
+              - 'vendor/**'
+            # Every Python file (ty and deptry check the tests and scripts too) and what they are checked against.
+            ty:
+              - '.github/workflows/tests.yml'
+              - '**/*.py'
+              - '**/*.pyi'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - '.tool-versions'
+              - 'vendor/**'
+
+      # A step of its own: its `changes` output, the names of the filters that matched, is the image job's matrix, so
+      # every filter here is an image. Each has its build context, what its steps run or read, and .trivyignore (the
+      # scan's accepted findings).
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: images
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            # docker-compose.yml: its labels are the config Caddy serves (the plugin makes the Caddyfile of them).
+            caddy:
+              - '.github/workflows/tests.yml'
+              - '.trivyignore'
+              - 'caddy/**'
+              - 'docker-compose.yml'
+            fluent-bit:
+              - '.github/workflows/tests.yml'
+              - '.trivyignore'
+              - 'fluent-bit/**'
+            victoria-metrics:
+              - '.github/workflows/tests.yml'
+              - '.trivyignore'
+              - 'victoria-metrics/**'
+              - 'scripts/check_vmui_dashboards.py'
+            # .tool-versions: its Python is the base image's.
+            sqlite-web:
+              - '.github/workflows/tests.yml'
+              - '.trivyignore'
+              - 'sqlite-web/**'
+              - '.tool-versions'
+            # What its Dockerfile copies, and what scripts/check_image_starts.py starts it with: compose's services
+            # and dev's settings.
+            broker:
+              - '.github/workflows/tests.yml'
+              - '.trivyignore'
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'broker/**'
+              - 'vendor/**'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - 'wsgi.py'
+              - 'gunicorn.conf.py'
+              - 'scripts/fetch_geodata.py'
+              - 'scripts/check_image_starts.py'
+              - 'docker-compose.yml'
+              - 'config/dev.env'
+              - '.tool-versions'
+
   # The tests in 3 shards side by side (pytest-shard, split by test ID), and Codecov merges their coverage reports
   # (codecov.yml waits for all of them). Keep the shard list 0 to N-1 for --num-shards below.
   test:
@@ -82,6 +180,8 @@ jobs:
   # Playwright starts the broker itself (scripts/e2e_server.py) and drives the Chrome preinstalled on the runner, so no
   # browser is downloaded. A failed run's report, with its failed tests' traces, is the e2e-report artifact.
   e2e:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -119,6 +219,8 @@ jobs:
   # ty resolves imports from the installed dependencies, and deptry's import-name mapping comes from the installed
   # packages, so this installs what the test jobs do (and shares their cache).
   ty:
+    needs: changes
+    if: needs.changes.outputs.ty == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,33 +237,24 @@ jobs:
       - name: Check dependencies
         run: uv run --locked deptry .
 
-  # Builds the images and checks the config baked into each. The infra images
-  # have their program as the entrypoint, so `check` is just its args. Each is built on the architecture it ships
-  # for where that's one only (Caddy: production's arm64 host), else on amd64.
+  # Builds the images and checks the config baked into each: on a pull request, the images the `changes` job found
+  # something for. Each is built on the architecture it ships for where that's one only (Caddy: only production runs
+  # it, on arm64, and the release builds it for arm64 only), else on amd64.
   image:
     name: test image
-    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
+    needs: changes
+    # A matrix with nothing in it is an error, so with no image to build the job is skipped.
+    if: needs.changes.outputs.images != '[]'
+    runs-on: ${{ matrix.image == 'caddy' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - image: caddy
-            # Only production runs it, on arm64, and the release builds it for arm64 only.
-            runner: ubuntu-24.04-arm
-            # The plugin is built in, and the binary runs.
-            check: docker-proxy --help
-          - image: fluent-bit
-            check: --dry-run --config /fluent-bit/etc/fluent-bit.yaml
-          # Its flags; the step below starts it as compose does and checks the vmui dashboards baked into it.
-          - image: victoria-metrics
-            check: -dryRun
-          # Its flags parse and the package is installed (the CMD's database is only there in compose).
-          - image: sqlite-web
-            check: --help
-          # The broker itself: its CMD is overridden, and importing the submodule's code checks it was copied in and installed.
-          - image: broker
-            context: .
-            check: python -c "import countdown_api.models"
+        # Only the names: an `include` entry with an image's settings would put the image back when the list leaves it
+        # out, so the runner above, the build context below and the config check's arguments each go by the name.
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
+    env:
+      # The broker's image is built from the repository's root, the others from their own directory.
+      CONTEXT: ${{ matrix.image == 'broker' && '.' || matrix.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -192,10 +285,8 @@ jobs:
       - name: Pending Debian upgrades
         id: apt
         if: matrix.image == 'broker' || matrix.image == 'sqlite-web'
-        env:
-          DOCKERFILE: ${{ matrix.context || matrix.image }}/Dockerfile
         run: |
-          base="$(awk '$1 == "FROM" && $2 ~ /^python:/ && NF == 2 { b = $2 } END { print b }' "$DOCKERFILE")"
+          base="$(awk '$1 == "FROM" && $2 ~ /^python:/ && NF == 2 { b = $2 } END { print b }' "$CONTEXT/Dockerfile")"
           base="${base//\$\{UV_PYTHON\}/$UV_PYTHON}"
           echo "upgrades=$(docker run --rm "$base" sh -c 'apt-get update -qq && apt list --upgradable 2>/dev/null' | sha256sum | cut -c1-16)" | tee -a "$GITHUB_OUTPUT"
 
@@ -206,7 +297,7 @@ jobs:
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
-          context: ${{ matrix.context || matrix.image }}
+          context: ${{ env.CONTEXT }}
           load: true
           tags: countdown-server-${{ matrix.image }}
           provenance: false
@@ -239,9 +330,26 @@ jobs:
           trivyignores: .trivyignore
           exit-code: "1"
 
-      # With the settings every image's environment would give it .
+      # With the settings every image's environment would give it. The infra images have their program as the
+      # entrypoint, so an image's check is just its args.
       - name: Check config
-        run: docker run --rm --env-file config/dev.env countdown-server-${{ matrix.image }} ${{ matrix.check }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          case "$IMAGE" in
+            # The plugin is built in, and the binary runs.
+            caddy) check=(docker-proxy --help) ;;
+            fluent-bit) check=(--dry-run --config /fluent-bit/etc/fluent-bit.yaml) ;;
+            # Its flags; a step below starts it as compose does and checks the vmui dashboards baked into it.
+            victoria-metrics) check=(-dryRun) ;;
+            # Its flags parse and the package is installed (the CMD's database is only there in compose).
+            sqlite-web) check=(--help) ;;
+            # The broker itself: its CMD is overridden, and importing the submodule's code checks it was copied in and
+            # installed.
+            broker) check=(python -c "import countdown_api.models") ;;
+            *) echo "::error::No config check for the image $IMAGE"; exit 1 ;;
+          esac
+          docker run --rm --env-file config/dev.env "countdown-server-$IMAGE" "${check[@]}"
 
       # The broker's image as docker-compose.yml runs it: the broker and each provider, with stand-in secrets and no
       # Redis, must start and then stop cleanly. Importing the code (above) isn't starting it: gunicorn checks
