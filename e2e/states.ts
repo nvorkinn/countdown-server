@@ -22,11 +22,8 @@ export type State = {
     name: string;
     /** Take the page to the state. */
     open: (opening: Opening) => Promise<unknown>;
-    /**
-     * The page is short enough that its main button should be in view without scrolling: on any phone (true), or on
-     * one at least this many pixels high.
-     */
-    fits?: boolean | number;
+    /** The page's main button should be in view without scrolling, whatever the phone. */
+    fits?: boolean;
 };
 
 // The name the contract's touchscreen reports for Spotify's device list, and one as long as a name gets.
@@ -38,11 +35,6 @@ export const POSTCODE = "SE17 2PU";
 export const FAILING_POSTCODE = "EC1A 1BB";
 export const NEW_YORK_ZIP = "10036";
 export const LOS_ANGELES_ZIP = "90017";
-
-// The shortest phone the Spotify step, with its drawing, is sure to fit on. On a shorter one the stylesheet draws it
-// a size smaller (touchscreen_setup.css: height < 760px), and whether Open Spotify is then wholly in view depends on
-// the phone's own font: it is at 375x667 in Avenir Next, and ends 8 to 32px below the screen in CI's wider fallback.
-const SHORT_PHONE = 760;
 
 /** Open the touchscreen's setup once it has got as far as `stage`. */
 const at =
@@ -111,17 +103,14 @@ export const STATES: State[] = [
             await touchscreen.pair(`someone-else-${randomUUID()}`);
             await page.goto(touchscreen.pairingUrl);
             await expect(page.getByText("already belongs to another account")).toBeVisible();
-            // The code's box asks for the focus as the page loads, and gets it only if the server's answer has shown
-            // it by then: here it always has it.
-            await page.getByRole("textbox").focus();
         },
     },
 
     // --- the steps the phone shows beside the touchscreen (touchscreen_step.html) ---
     { name: "wait", fits: true, open: at("spotify_wait") },
-    // On the shortest phone (320x568) Open Spotify is a scroll away whatever the font.
-    { name: "pick-in-spotify", fits: SHORT_PHONE, open: at("soloist_sign_in", { speaker: SPEAKER }) },
-    { name: "pick-in-spotify-long-name", fits: SHORT_PHONE, open: at("soloist_sign_in", { speaker: LONG_SPEAKER }) },
+    // On a short phone Open Spotify comes before the drawing, so it is in view there too.
+    { name: "pick-in-spotify", fits: true, open: at("soloist_sign_in", { speaker: SPEAKER }) },
+    { name: "pick-in-spotify-long-name", fits: true, open: at("soloist_sign_in", { speaker: LONG_SPEAKER }) },
     {
         name: "pick-in-spotify-offline",
         open: offlineAt("soloist_sign_in", { speaker: SPEAKER }),

@@ -155,10 +155,12 @@ a {
     }
 }
 
-/* The touchscreen's drawings of what to do on the phone (_phone_drawings.html), a size smaller on a short phone so the
-   button under the Spotify one stays in view. */
+/* The touchscreen's drawings of what to do on the phone (_phone_drawings.html). On a short phone the Spotify one is a
+   size smaller and comes after its button, so Open Spotify is in view without scrolling whatever the phone's font
+   makes of the lines above it. */
 @media (height < 760px) {
     .step .spotify-pick {
+        order: 1;
         width: 220px;
         height: 300px;
     }
