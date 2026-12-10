@@ -14,7 +14,7 @@ from broker.models import Device
 from broker.services import pairing, wizard_bundles
 from tests.conftest import USER
 from tests.routes.test_pairing_token import token_for_secret
-from tests.routes.test_touchscreen_soloist import CODES_URL, KEY, PERSON, _paste
+from tests.routes.test_touchscreen_soloist import KEY, _save
 from tests.routes.test_touchscreen_spotify_sign_in import ASKED, CALLBACK_URL, CODE, SIGN_INS_URL
 from tests.routes.test_touchscreens import SECRET, _auth, _paired, _registered
 
@@ -277,10 +277,9 @@ def test_a_touchscreen_that_sent_no_version_is_to_be_updated(app, client, fetche
     assert fetches == []
 
 
-def test_one_set_up_already_is_told_it_is_ready(app, client, anonymous_client):
+def test_one_set_up_already_is_told_it_is_ready(app, client):
     device_id = _paired(app, client)
-    code = client.post(CODES_URL, json={"person": PERSON}, headers=_auth()).get_json()["code"]
-    _paste(anonymous_client, code, KEY)
+    assert _save(client, device_id).status_code == 204
 
     response = client.get(f"/device/{device_id}/setup")
 
@@ -298,33 +297,96 @@ def test_only_its_owner_sees_a_screens_setup(app, client, anonymous_client, fetc
     assert fetches == []
 
 
-# --- back from Spotify and the Soloist page ---------------------------------------------------------
+# --- back from Spotify -----------------------------------------------------------------------------
 
 
-def test_spotify_and_the_soloist_page_send_the_phone_back_to_the_setup(app, client, anonymous_client):
+def test_spotify_sends_the_phone_back_to_the_setup(app, client, anonymous_client):
     device_id = _wizard_paired(app, client)
     sign_in = client.post(SIGN_INS_URL, json=ASKED, headers=_auth()).get_json()["id"]
 
     back = anonymous_client.get(CALLBACK_URL, query_string={"state": sign_in, "code": CODE})
     assert (back.status_code, back.headers["Location"]) == (302, f"/device/{device_id}/setup")
 
-    code = client.post(CODES_URL, json={"person": PERSON}, headers=_auth()).get_json()["code"]
-    saved = _paste(anonymous_client, code)
-    assert (saved.status_code, saved.headers["Location"]) == (303, f"/device/{device_id}/setup")
-
 
 def test_a_touchscreen_with_a_key_is_set_up_so_its_pages_say_so(app, client, anonymous_client):
-    _paired(app, client)
-    first = client.post(CODES_URL, json={"person": PERSON}, headers=_auth()).get_json()["code"]
-    _paste(anonymous_client, first)
+    device_id = _paired(app, client)
+    assert _save(client, device_id).status_code == 204
 
     sign_in = client.post(SIGN_INS_URL, json=ASKED, headers=_auth()).get_json()["id"]
     page = anonymous_client.get(CALLBACK_URL, query_string={"state": sign_in, "code": CODE})
     assert page.status_code == 200
     assert "signed in on the touchscreen" in page.get_data(as_text=True)
 
-    second = client.post(CODES_URL, json={"person": "someone-else"}, headers=_auth()).get_json()["code"]
-    assert "Your key is saved" in _paste(anonymous_client, second, KEY).get_data(as_text=True)
+
+# --- /device/<id>/soloist-key ----------------------------------------------------------------------
+
+
+def test_with_no_key_the_phone_goes_to_the_wizards_key_step(app, client, fetches):
+    device_id = _wizard_paired(app, client)
+    _unpacked(app)
+
+    response = client.get(f"/device/{device_id}/soloist-key")
+
+    assert response.status_code == 303
+    assert response.headers["Location"] == f"/wizard/{TAG}/?device={device_id}&step=soloist_key"
+    assert fetches == []
+
+
+def test_with_no_key_and_no_bundle_yet_the_page_waits_for_the_key_step(app, client, fetches):
+    device_id = _wizard_paired(app, client)
+
+    page = client.get(f"/device/{device_id}/soloist-key")
+
+    assert page.status_code == 200
+    assert page.headers["Cache-Control"] == "no-store"
+    html = page.get_data(as_text=True)
+    assert '<div class="step" id="wizardWait">' in html
+    # Its script goes to the wizard at the key step once it is there (tests/browser/wizard_wait.test.cjs).
+    assert (
+        f'data-status-url="/device/{device_id}/setup/wizard" data-state="fetching"'
+        ' data-step-query="&amp;step=soloist_key"></script>'
+    ) in html
+    assert fetches == [TAG]
+
+
+def test_a_touchscreen_that_has_a_key_is_told_so(app, client, fetches):
+    device_id = _wizard_paired(app, client)
+    _unpacked(app)
+    assert _save(client, device_id, KEY).status_code == 204
+
+    page = client.get(f"/device/{device_id}/soloist-key")
+
+    assert page.status_code == 200
+    assert page.headers["Cache-Control"] == "no-store"
+    html = page.get_data(as_text=True)
+    assert "/static/touchscreen_setup.css" in html
+    assert "Your touchscreen already has its key." in html
+    assert KEY not in html
+
+
+def test_one_that_sent_no_version_is_to_be_updated_for_its_key_too(app, client, fetches):
+    device_id = _wizard_paired(app, client, version=None)
+
+    html = client.get(f"/device/{device_id}/soloist-key").get_data(as_text=True)
+
+    assert '<div class="step" id="wizardNone">' in html
+    assert fetches == []
+
+
+def test_only_its_owner_opens_a_touchscreens_key_page_and_an_e_paper_screen_has_none(
+    app, client, anonymous_client, register_device, fetches
+):
+    device_id = _wizard_paired(app, client)
+    someone = app.test_client()
+    someone.environ_base["HTTP_REMOTE_SUB"] = f"not-{USER}"
+    epaper, _ = register_device("an-e-paper-screens-secret-0001")
+    with app.app_context():
+        assert pairing.redeem_code(pairing.issue_code(epaper), USER) == epaper
+
+    assert someone.get(f"/device/{device_id}/soloist-key").status_code == 404
+    assert anonymous_client.get(f"/device/{device_id}/soloist-key").status_code == 401
+    assert client.get(f"/device/{epaper}/soloist-key").status_code == 404
+    assert fetches == []
 
 
 def test_a_refused_sign_in_does_not_go_on(app, client, anonymous_client):

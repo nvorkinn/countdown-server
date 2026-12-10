@@ -15,7 +15,7 @@ from broker.db import db
 from broker.models import Device, SoloistKey, SpotifySignIn, TouchscreenSetup
 from broker.services import pairing, touchscreen_setup
 from tests.conftest import USER
-from tests.routes.test_touchscreen_soloist import CODES_URL, KEY, KEY_URL, PERSON, _paste
+from tests.routes.test_touchscreen_soloist import KEY, KEY_URL
 from tests.routes.test_touchscreen_spotify_sign_in import CALLBACK_URL, CODE, SIGN_INS_URL
 from tests.routes.test_touchscreens import TOUCHSCREEN, _auth, _registered
 
@@ -92,7 +92,10 @@ def _skip(client, device_id):
 
 
 def _signed_in(client, anonymous_client, device_id):
-    """Take the phone to Spotify and back, and have the touchscreen take the code; return the sign-in's id."""
+    """Take the phone to Spotify and back, and have the touchscreen take the code; return the sign-in's id.
+
+    The touchscreen has yet to say it has exchanged the code (_spotify_done).
+    """
     sign_in = _to_spotify(client, device_id)
     back = anonymous_client.get(CALLBACK_URL, query_string={"state": sign_in, "code": CODE})
     assert back.headers["Location"] == f"/device/{device_id}/setup"
@@ -101,11 +104,16 @@ def _signed_in(client, anonymous_client, device_id):
     return sign_in
 
 
+def _spotify_done(client, anonymous_client, device_id):
+    """Go through Spotify, as far as the Soloist key: the touchscreen takes the code and says it has signed in."""
+    _signed_in(client, anonymous_client, device_id)
+    assert _report(client, TOUCHSCREEN["setup_spotify_report"]).step == "soloist_key"
+
+
 def _key_saved(client, anonymous_client, device_id):
     """Go through Spotify and the Soloist key, as far as the step the touchscreen's Soloist signs in at."""
-    _signed_in(client, anonymous_client, device_id)
-    code = client.post(CODES_URL, json={"person": PERSON}, headers=_auth()).get_json()["code"]
-    assert _paste(anonymous_client, code).headers["Location"] == f"/device/{device_id}/setup"
+    _spotify_done(client, anonymous_client, device_id)
+    assert _api(client, device_id, "soloist-key", {"api_key": KEY}).status_code == 204
 
 
 # --- taking part ----------------------------------------------------------------------------------
@@ -220,14 +228,13 @@ def test_the_whole_setup_runs_in_step_from_pairing_to_done(app, client, anonymou
     assert client.get(f"{SIGN_INS_URL}/{sign_in}", headers=_auth()).get_json() == {"status": "done", "code": CODE}
     assert _status(client) == SetupStatus(step="spotify")
 
-    # The touchscreen asks for its person's key code, which says they are signed in: the phone pastes the key, which
-    # is saved against that code without the phone ever seeing it.
-    client.post(CODES_URL, json={"person": PERSON}, headers=_auth())
-    assert _status(client).step == "soloist_key"
+    # The touchscreen exchanges the code and says it has, which ends the step: the owner pastes the touchscreen's key.
+    assert _report(client, TOUCHSCREEN["setup_spotify_report"]).step == "soloist_key"
+    assert _status(client) == SetupStatus(step="soloist_key")
     assert _refused(_api(client, device_id, "spotify"), "not_at_step")
     assert _refused(_api(client, device_id, "soloist-key", {"api_key": ""}), "invalid")
     assert _api(client, device_id, "soloist-key", {"api_key": f" {KEY}\n"}).status_code == 204
-    assert client.get(KEY_URL, query_string={"person": PERSON}, headers=_auth()).get_json()["api_key"] == KEY
+    assert client.get(KEY_URL, headers=_auth()).get_json()["api_key"] == KEY
 
     # Its Soloist signs in when they pick it in Spotify, by the name the touchscreen reported.
     assert _report(client, {"soloist_device": DEVICE_NAME}).step == "soloist_sign_in"
@@ -369,7 +376,29 @@ def test_a_refused_sign_in_on_a_touchscreen_that_takes_no_part_ends_as_before(ap
     assert "Try again" not in html
 
 
-def test_the_phone_waits_for_a_key_code_that_has_lapsed_to_be_asked_for_again(app, client, anonymous_client):
+def test_spotify_ends_only_when_the_touchscreen_says_it_has_signed_in(app, client, anonymous_client):
+    device_id = _following(app, client)
+    _signed_in(client, anonymous_client, device_id)
+
+    # Taking the code isn't enough: the touchscreen has yet to exchange it.
+    assert _status(client).step == "spotify"
+    assert _report(client, {"spotify_signed_in": False}).step == "spotify"
+    assert _report(client, TOUCHSCREEN["setup_spotify_report"]).step == "soloist_key"
+    # A report that leaves it out keeps it.
+    assert _report(client, {}).step == "soloist_key"
+
+
+def test_a_touchscreen_that_already_has_a_key_skips_its_step(app, client, anonymous_client):
+    device_id = _following(app, client)
+    assert _api(client, device_id, "soloist-key", {"api_key": KEY}).status_code == 204
+    assert _status(client).step == "spotify"
+
+    _signed_in(client, anonymous_client, device_id)
+
+    assert _report(client, TOUCHSCREEN["setup_spotify_report"]).step == "soloist_sign_in"
+
+
+def test_a_key_lost_after_its_step_takes_the_setup_back_to_it(app, client, anonymous_client):
     device_id = _following(app, client)
     _key_saved(client, anonymous_client, device_id)
     assert _status(client).step == "soloist_sign_in"
@@ -377,8 +406,7 @@ def test_the_phone_waits_for_a_key_code_that_has_lapsed_to_be_asked_for_again(ap
         db.session.execute(delete(SoloistKey).where(SoloistKey.device_id == device_id))
         db.session.commit()
 
-    # No key and no code: the touchscreen asks for another once it has someone signed in, so the step is Spotify's.
-    assert _status(client).step == "spotify"
+    assert _status(client).step == "soloist_key"
 
 
 # --- a change of owner ----------------------------------------------------------------------------
@@ -397,7 +425,7 @@ def test_a_touchscreen_that_changes_hands_starts_its_setup_over(app, client, ano
 
     with app.app_context():
         setup = db.session.get_one(TouchscreenSetup, device_id)
-        assert (setup.soloist_signed_in, setup.phone_paired) == (False, False)
+        assert (setup.spotify_signed_in, setup.soloist_signed_in, setup.phone_paired) == (False, False, False)
         assert (setup.location_done_at, setup.finished_at, setup.spotify_answered_at) == (None, None, None)
         # Its challenge is its own, so its new owner's phone still goes straight to Spotify.
         assert setup.spotify_code_challenge == START["spotify"]["code_challenge"]
@@ -426,29 +454,46 @@ def test_forgetting_a_touchscreen_takes_its_setup_with_it(app, client):
 # --- the Soloist key, from the phone's wizard -----------------------------------------------------
 
 
-def test_a_key_from_the_wizard_needs_a_code_the_touchscreen_asked_for(app, client, anonymous_client):
+def test_a_key_from_the_wizard_is_saved_over_any_the_touchscreen_had(app, client, anonymous_client):
     device_id = _following(app, client)
+    _spotify_done(client, anonymous_client, device_id)
 
     # The contract's example of what the wizard sends: the key as pasted.
     body = WIZARD["soloist_key"]
     SetupSoloistKeyRequest.model_validate(body)
-
-    # No code yet: nothing to save a key against.
-    assert _refused(_api(client, device_id, "soloist-key", body), "spent")
-
-    _signed_in(client, anonymous_client, device_id)
-    client.post(CODES_URL, json={"person": PERSON}, headers=_auth())
-    # An overlong key is asked for again, as an empty one and none at all are, and the code is still good for the
-    # right one.
+    # An overlong key is asked for again, as an empty one and none at all are.
     for wrong in ({"api_key": "k" * 513}, {"api_key": "  "}, {}):
         assert _refused(_api(client, device_id, "soloist-key", wrong), "invalid")
     # What isn't text is no key to check: a malformed body.
     assert _api(client, device_id, "soloist-key", {"api_key": 5}).status_code == 400
+    assert _status(client).step == "soloist_key"
     saved = _api(client, device_id, "soloist-key", body)
     assert (saved.status_code, saved.get_data()) == (204, b"")
-    # Used up: a second key has nothing to be saved against.
-    assert _refused(_api(client, device_id, "soloist-key", {"api_key": KEY}), "spent")
     assert _status(client).step == "soloist_sign_in"
+    # A second key replaces the first, at any step.
+    assert _api(client, device_id, "soloist-key", {"api_key": "a-newer-key"}).status_code == 204
+    assert client.get(KEY_URL, headers=_auth()).get_json() == {"api_key": "a-newer-key"}
+
+
+def test_a_key_from_the_wizard_after_the_setup_gives_the_touchscreen_a_new_one(app, client):
+    device_id = _following(app, client)
+    _report(client, TOUCHSCREEN["setup_finish"])
+
+    assert _api(client, device_id, "soloist-key", {"api_key": KEY}).status_code == 204
+
+    assert client.get(KEY_URL, headers=_auth()).get_json() == {"api_key": KEY}
+    assert _status(client).step == "done"
+
+
+def test_an_e_paper_screen_has_no_key_to_save(app, client, register_device):
+    device_id, _ = register_device()
+    with app.app_context():
+        device = db.session.get_one(Device, device_id)
+        device.owner = USER
+        device.paired_at = datetime.now(UTC)
+        db.session.commit()
+
+    assert _api(client, device_id, "soloist-key", {"api_key": KEY}).status_code == 404
 
 
 def test_the_wizards_posts_are_json_from_the_sites_own_pages(app, client):

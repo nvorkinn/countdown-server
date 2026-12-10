@@ -82,6 +82,7 @@ from broker.services import (
     renderer_config,
     screen_defaults,
     signup,
+    soloist,
     stops,
     touchscreen_setup,
     weather_place,
@@ -102,6 +103,8 @@ bp = Blueprint("pages", __name__)
 logger = logging.getLogger(__name__)
 
 PAIRING_TOKEN_RE = re.compile(r"^[0-9a-f]{64}$")
+# What the phone wizard's address takes, after its ?device=, to open at its Soloist key step alone (soloist_key_page).
+SOLOIST_KEY_STEP = "&step=soloist_key"
 
 
 class PairingTokenRequest(BaseModel):
@@ -504,9 +507,9 @@ def pair_done(user_id: str) -> ResponseReturnValue:  # noqa: ARG001 -- only sign
 def phone_setup() -> ResponseReturnValue:
     """Send the owner's phone to the touchscreen's phone wizard, or show the wait for it.
 
-    The one QR code a new touchscreen shows pairs it, then lands here; so do the Spotify callback and the Soloist page
-    while it is still being set up. The wizard is the-max-mix's, the one of the version the touchscreen said it runs
-    when it was paired (services/wizard_bundles.py): a 303 to /wizard/<tag>/?device=<id> once that bundle is unpacked.
+    The one QR code a new touchscreen shows pairs it, then lands here; so does the Spotify callback while it is still
+    being set up. The wizard is the-max-mix's, the one of the version the touchscreen said it runs when it was paired
+    (services/wizard_bundles.py): a 303 to /wizard/<tag>/?device=<id> once that bundle is unpacked.
     Until then this starts its fetch and shows a page that waits for it (touchscreen_wizard.html, which asks
     wizard_status), and says so if it failed, with a button to try again. A touchscreen that sent no version a
     release has is asked to be updated and scanned again: no other version's wizard stands in. One already set up,
@@ -522,6 +525,33 @@ def phone_setup() -> ResponseReturnValue:
     if state == "ready":
         return redirect(wizard_bundles.url_of(tag, device.device_id), HTTPStatus.SEE_OTHER)
     return _no_store(render_template("touchscreen_wizard.html", state=state, device_id=device.device_id))
+
+
+@bp.get("/device/<device_id>/soloist-key")
+@require_paired_user
+def soloist_key_page() -> ResponseReturnValue:
+    """Send the owner's phone to the phone wizard's Soloist key step alone, for a touchscreen that has no key.
+
+    The code a set-up touchscreen shows when it has no Soloist API key (as when it adds someone to Spotify) opens this.
+    As phone_setup: a 303 to the wizard of the version the touchscreen runs, at its key step
+    (/wizard/<tag>/?device=<id>&step=soloist_key), which saves the key through the wizard's API (routes/setup_api.py),
+    or the page that waits for that wizard while it is fetched, and goes to the same step. A touchscreen that has a
+    key is told so, and an e-paper screen, which has none, is a 404.
+    """
+    device = db.session.get_one(Device, g.device_id)
+    if device.type != "touchscreen":
+        return jsonify(error="not found"), 404
+    if soloist.has_key(device.device_id):
+        return _no_store(render_template("soloist_key_saved.html"))
+    tag = device.wizard_tag
+    if tag is None:
+        return _no_store(render_template("touchscreen_wizard.html", state="none", device_id=device.device_id))
+    state = wizard_bundles.ensure(tag)
+    if state == "ready":
+        return redirect(wizard_bundles.url_of(tag, device.device_id) + SOLOIST_KEY_STEP, HTTPStatus.SEE_OTHER)
+    return _no_store(
+        render_template("touchscreen_wizard.html", state=state, device_id=device.device_id, step_query=SOLOIST_KEY_STEP)
+    )
 
 
 @bp.route("/device/<device_id>/setup/wizard", methods=["GET", "POST"])
