@@ -5,8 +5,8 @@ import { openState, STATES } from "./states";
 import { expect, test } from "./wizard";
 
 for (const state of STATES) {
-    test(`${state.name} is accessible`, async ({ page, context, request, touchscreen, baseURL }) => {
-        await openState(state, { page, context, request, touchscreen, baseURL: baseURL ?? "" });
+    test(`${state.name} is accessible`, async ({ page, context, touchscreen, baseURL }) => {
+        await openState(state, { page, context, touchscreen, baseURL: baseURL ?? "" });
 
         const { violations } = await new AxeBuilder({ page })
             // The touchscreen's drawings of a phone are pictures, hidden from a screen reader, whose small print is

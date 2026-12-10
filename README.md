@@ -440,13 +440,18 @@ External APIs are mocked and Redis is fakeredis. The render queue's script tests
 `redis-server` when one is installed. `node --test tests/browser/*.test.cjs` tests the pages' JavaScript.
 
 **Browser tests.** `npm run test:e2e` opens the pages a touchscreen's setup sends its owner's phone through in a real
-browser, at three phone sizes (`e2e/`, with Playwright; CI runs them as the Tests workflow's `e2e` job). Playwright
+browser, at two phone sizes (`e2e/`, with Playwright; CI runs them as the Tests workflow's `e2e` job). Playwright
 starts the broker itself, on a fresh database with nothing outside reached (`scripts/e2e_server.py`), and each test
 plays its own touchscreen over the device API. `e2e/states.ts` lists every state of those pages, and each is checked
 for its layout (`e2e/layout.ts`: nothing off centre, overlapping, wider than the phone or showing while hidden) and
 with axe for accessibility; the other specs tap through the pages as their scripts run. Locally they need Playwright's Chromium once:
 `npx playwright install chromium`. A failed run's report is in `e2e/playwright-report/` (`npx playwright show-report
 e2e/playwright-report`), and CI uploads it as the run's `e2e-report` artifact.
+
+Each state also has a screenshot baseline for each phone size (`e2e/screenshots/`), which only CI's browser draws and
+compares: locally those tests are skipped. When a page's look changes, the `e2e` job fails and its `e2e-report`
+artifact shows the expected, actual and difference images for each changed state. Once the change is the one you
+meant, `scripts/accept_screenshots.sh <run id>` replaces the baselines with that run's screenshots, to commit.
 
 **Schema changes.** Edit `broker/models.py`, then generate a migration and read it before committing (autogenerate
 misses renames and never backfills data):

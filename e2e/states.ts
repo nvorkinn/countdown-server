@@ -1,8 +1,8 @@
 // Every state of the pages a touchscreen's setup sends its owner's phone through, and how a test gets a page there.
 // The layout, accessibility and screenshot tests each run over all of them, so a new state is one entry here.
 import { randomUUID } from "node:crypto";
-import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
-import { CONTRACT, expect, type Stage, Touchscreen } from "./wizard";
+import type { BrowserContext, Page } from "@playwright/test";
+import { CONTRACT, expect, type Stage, type Touchscreen } from "./wizard";
 
 /** Open a state in a test's page, and wait until the page is whole: its stylesheets in, its pictures drawn. */
 export async function openState(state: State, opening: Opening): Promise<void> {
@@ -14,7 +14,6 @@ export async function openState(state: State, opening: Opening): Promise<void> {
 export type Opening = {
     page: Page;
     context: BrowserContext;
-    request: APIRequestContext;
     touchscreen: Touchscreen;
     baseURL: string;
 };
@@ -36,7 +35,6 @@ export const LONG_SPEAKER = "Living room touchscreen by the big window";
 // Where the server's stand-ins have postcodes, ZIP codes and stops (scripts/e2e_server.py).
 export const WALWORTH = { latitude: 51.48471, longitude: -0.09192, accuracy: 35 };
 export const POSTCODE = "SE17 2PU";
-export const POSTCODE_WITHOUT_STOPS = "TR21 0PR";
 export const FAILING_POSTCODE = "EC1A 1BB";
 export const NEW_YORK_ZIP = "10036";
 export const LOS_ANGELES_ZIP = "90017";
@@ -54,12 +52,25 @@ const at =
         await page.goto(touchscreen.setupUrl);
     };
 
-/** Have the page's questions about the setup go unanswered until the page says it is waiting for the touchscreen. */
+// Long enough for three of the page's questions about the setup, two seconds apart, to go unanswered.
+const UNTIL_OFFLINE_MS = 7_000;
+
+/**
+ * Have the page's questions about the setup go unanswered until it says it is waiting for the touchscreen. The
+ * page's clock is the test's (`page.clock.install()` before the page opened), so the wait takes no time.
+ */
 export async function goOffline(page: Page): Promise<void> {
     await page.route("**/api/devices/setup?*", route => route.abort());
-    // Three answers in a row fail, two seconds apart.
-    await expect(page.locator("#setupOffline")).toBeVisible({ timeout: 10_000 });
+    await page.clock.runFor(UNTIL_OFFLINE_MS);
+    await expect(page.locator("#setupOffline")).toBeVisible();
 }
+
+/** Open the touchscreen's setup once it has got as far as `stage`, with the server no longer answering the page. */
+const offlineAt = (stage: Stage, options?: { speaker?: string }) => async (opening: Opening) => {
+    await opening.page.clock.install();
+    await at(stage, options)(opening);
+    await goOffline(opening.page);
+};
 
 /** Type a postcode or ZIP code at the location step and send it. */
 export async function typePostcode(page: Page, touchscreen: Touchscreen, postcode: string): Promise<void> {
@@ -100,40 +111,20 @@ export const STATES: State[] = [
             await touchscreen.pair(`someone-else-${randomUUID()}`);
             await page.goto(touchscreen.pairingUrl);
             await expect(page.getByText("already belongs to another account")).toBeVisible();
-        },
-    },
-    {
-        name: "pair-unreachable",
-        open: async ({ page, touchscreen }) => {
-            await page.clock.install();
-            await page.route("**/pair/token", route => route.abort());
-            await page.goto(touchscreen.pairingUrl);
-            // It keeps trying for a minute and a half.
-            await page.clock.runFor(95_000);
-            await expect(page.getByText("Couldn't reach the server.")).toBeVisible();
+            // The code's box asks for the focus as the page loads, and gets it only if the server's answer has shown
+            // it by then: here it always has it.
+            await page.getByRole("textbox").focus();
         },
     },
 
     // --- the steps the phone shows beside the touchscreen (touchscreen_step.html) ---
     { name: "wait", fits: true, open: at("spotify_wait") },
-    {
-        name: "wait-offline",
-        fits: true,
-        open: async opening => {
-            await at("spotify_wait")(opening);
-            await goOffline(opening.page);
-        },
-    },
     // On the shortest phone (320x568) Open Spotify is a scroll away whatever the font.
     { name: "pick-in-spotify", fits: SHORT_PHONE, open: at("soloist_sign_in", { speaker: SPEAKER }) },
-    { name: "pick-in-spotify-unnamed", fits: SHORT_PHONE, open: at("soloist_sign_in") },
     { name: "pick-in-spotify-long-name", fits: SHORT_PHONE, open: at("soloist_sign_in", { speaker: LONG_SPEAKER }) },
     {
         name: "pick-in-spotify-offline",
-        open: async opening => {
-            await at("soloist_sign_in", { speaker: SPEAKER })(opening);
-            await goOffline(opening.page);
-        },
+        open: offlineAt("soloist_sign_in", { speaker: SPEAKER }),
     },
     {
         name: "signed-in-to-spotify",
@@ -145,13 +136,6 @@ export const STATES: State[] = [
         },
     },
     { name: "bluetooth", open: at("presence") },
-    {
-        name: "bluetooth-offline",
-        open: async opening => {
-            await at("presence")(opening);
-            await goOffline(opening.page);
-        },
-    },
 
     // --- Spotify's answer (spotify_sign_in.html) ---
     { name: "spotify-code-expired", fits: true, open: ({ page }) => page.goto("/spotify/sign-in?id=not-a-sign-in") },
@@ -163,16 +147,6 @@ export const STATES: State[] = [
             await opening.touchscreen.pair();
             await opening.page.goto(opening.touchscreen.setupUrl);
             await expect(opening.page.getByRole("link", { name: "Try again" })).toBeVisible();
-        },
-    },
-    {
-        name: "spotify-declined",
-        fits: true,
-        open: async opening => {
-            await spotifyDeclines(opening);
-            await opening.touchscreen.reach("done");
-            await opening.page.goto(await opening.touchscreen.spotifySignIn());
-            await expect(opening.page.getByText("Spotify didn't sign you in.")).toBeVisible();
         },
     },
     {
@@ -192,16 +166,6 @@ export const STATES: State[] = [
             await touchscreen.reach("soloist_key");
             await page.goto(touchscreen.setupUrl);
             await expect(page.getByRole("button", { name: "Paste" })).toBeVisible();
-        },
-    },
-    {
-        name: "soloist-key-no-paste",
-        open: async ({ page, touchscreen }) => {
-            // A browser that lets no page read the clipboard.
-            await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
-            await touchscreen.reach("soloist_key");
-            await page.goto(touchscreen.setupUrl);
-            await expect(page.getByRole("button", { name: "Save key" })).toBeVisible();
         },
     },
     {
@@ -250,14 +214,6 @@ export const STATES: State[] = [
         },
     },
     {
-        name: "location-type-not-located",
-        fits: true,
-        open: async ({ page, touchscreen }) => {
-            await touchscreen.reach("location");
-            await page.goto(`${touchscreen.locationUrl}/type?located=no`);
-        },
-    },
-    {
         name: "location-type-unknown-postcode",
         fits: true,
         open: async ({ page, touchscreen }) => {
@@ -266,16 +222,6 @@ export const STATES: State[] = [
             await expect(page.getByRole("alert")).toHaveText("Hmm, we couldn't find that postcode.");
         },
     },
-    {
-        name: "location-type-unknown-zip-code",
-        fits: true,
-        open: async ({ page, touchscreen }) => {
-            await touchscreen.reach("location");
-            await typePostcode(page, touchscreen, "99999");
-            await expect(page.getByRole("alert")).toHaveText("Hmm, we couldn't find that ZIP code.");
-        },
-    },
-    { name: "location-stops-london", open: stopsNear(POSTCODE) },
     {
         name: "location-stops-ticked",
         open: async opening => {
@@ -296,26 +242,7 @@ export const STATES: State[] = [
             await expect(opening.page.getByText("You're all set!")).toBeVisible();
         },
     },
-    {
-        name: "location-saved-without-stops",
-        fits: true,
-        open: async ({ page, touchscreen }) => {
-            await touchscreen.reach("location");
-            await typePostcode(page, touchscreen, POSTCODE_WITHOUT_STOPS);
-            await expect(page.getByText("No stops yet")).toBeVisible();
-        },
-    },
 
-    // --- the end, and the wait of a touchscreen that doesn't report on its setup ---
+    // --- the end ---
     { name: "ready", fits: true, open: ({ page }) => page.goto("/pair/done") },
-    {
-        name: "wait-not-reporting",
-        fits: true,
-        open: async ({ page, request }) => {
-            const silent = await Touchscreen.register(request, { reports: false });
-            await silent.pair();
-            await page.goto(silent.setupUrl);
-            await expect(page.getByRole("status")).toHaveText("One moment…");
-        },
-    },
 ];

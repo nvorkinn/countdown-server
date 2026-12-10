@@ -78,9 +78,11 @@ jobs:
           files: coverage.xml
           disable_search: true
 
-  # The pages a touchscreen's setup sends its owner's phone through, in a real browser at three phone sizes (e2e/):
+  # The pages a touchscreen's setup sends its owner's phone through, in a real browser at two phone sizes (e2e/):
   # Playwright starts the broker itself (scripts/e2e_server.py) and drives the Chrome preinstalled on the runner, so no
-  # browser is downloaded. A failed run's report, with its traces, is the e2e-report artifact.
+  # browser is downloaded. A failed run's report, with its traces and each screenshot that differs from its baseline, is
+  # the e2e-report artifact, which also has every screenshot as that run drew it: scripts/accept_screenshots.sh makes
+  # those the baselines (e2e/screenshots/), which only this job's browser ever draws.
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -104,6 +106,12 @@ jobs:
       - name: Run the browser tests
         run: npm run test:e2e
 
+      - name: Draw the screenshots as they are now
+        if: failure()
+        # Into a folder of their own, so the failed run's traces stay, and without the HTML report, so its stays too.
+        run: >-
+          npm run test:e2e -- screenshots --update-snapshots --reporter=list --output=e2e/test-results-redrawn
+
       - name: Upload the report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -112,6 +120,7 @@ jobs:
           path: |
             e2e/playwright-report/
             e2e/test-results/
+            e2e/screenshots/
           retention-days: 14
 
   # The checks that need the project installed, so slower than the Lint workflow's: type checking (ty, with its
