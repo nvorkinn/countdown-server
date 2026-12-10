@@ -137,10 +137,13 @@ jobs:
           submodules: true
 
       # uv and Python as .tool-versions pins them: setup-uv sets UV_PYTHON from it, and uv installs that Python itself.
-      # setup-uv caches uv's downloads, keyed on (among others) uv.lock.
+      # setup-uv caches uv's downloads, keyed on uv.lock alone (cache-dependency-glob, the same in every job and workflow
+      # so they share one cache). Its default also hashes every pyproject.toml and lock in the tree, vendor/countdown-api's
+      # included, so a submodule bump that changed nothing uv.lock pins started a new cache.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: ".tool-versions"
+          cache-dependency-glob: "uv.lock"
 
       - name: Install redis-server
         # For the render queue's script's tests against a real Redis (tests/services/test_render_jobs.py starts its
@@ -197,6 +200,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: ".tool-versions"
+          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
         run: |
@@ -235,6 +239,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: ".tool-versions"
+          cache-dependency-glob: "uv.lock"
 
       - name: Type check
         run: uv run --locked ty check
