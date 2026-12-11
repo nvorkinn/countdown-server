@@ -2,12 +2,13 @@
 
 The owner picks a postcode near where the phone is, or types one, and then the stops they use. From the postcode come
 the touchscreen's local notices (the notice board) and its weather (the town at the postcode's position); the stops
-are its arrivals. A postcode and a position say where someone lives: nothing here logs one.
+are its arrivals. Its bike share is around the phone's own position when the postcode was offered near it, else the
+postcode's. A postcode and a position say where someone lives: nothing here logs one.
 """
 
 from typing import TYPE_CHECKING, Any
 
-from countdown_api.models import Arrivals, NoticeBoard
+from countdown_api.models import Arrivals, BikePosition, NoticeBoard, TouchscreenBikes
 from flask import current_app
 
 from broker.clients import kartverket, postcodes_io, zippopotam
@@ -117,13 +118,20 @@ def stops_near(latitude: float, longitude: float) -> tuple[list[dict[str, Any]],
     return stations, bus_stops
 
 
-def save(config: DeviceConfig, postcode: str, place: dict[str, Any] | None, ticked: list[DepartureStop]) -> str | None:
+def save(
+    config: DeviceConfig,
+    postcode: str,
+    place: dict[str, Any] | None,
+    ticked: list[DepartureStop],
+    bikes_position: tuple[float, float] | None = None,
+) -> str | None:
     """Write where the touchscreen is to its settings (not committed); return why the postcode can't be, or None.
 
     The postcode is its notice board's. `place` is its weather's (as Open-Meteo has a place), kept as it was with
     none. The stops ticked are its arrivals, as they were sent (the first MOST_STOPS of them), kept as they were with
-    none ticked. Raises NotStopsError for stops the arrivals don't take, and config_sections.SectionUnavailableError
-    when the postcode can't be checked just now.
+    none ticked. `bikes_position` is its bike share's, replacing any it had, with the bike share on or off as it was
+    (on with none yet); kept as it was with none. Raises NotStopsError for stops the arrivals don't take, and
+    config_sections.SectionUnavailableError when the postcode can't be checked just now.
     """
     normalized = normalize_postcode(postcode)
     if not normalized:
@@ -137,4 +145,9 @@ def save(config: DeviceConfig, postcode: str, place: dict[str, Any] | None, tick
         arrivals = Arrivals(stops=ticked[:MOST_STOPS], group_by_route=None)
         if (reason := config_sections.set_section(config, "arrivals", arrivals)) is not None:
             raise NotStopsError(reason)
+    if bikes_position is not None:
+        enabled = TouchscreenBikes.model_validate(config.bikes).enabled if config.bikes is not None else True
+        latitude, longitude = bikes_position
+        position = BikePosition(latitude=latitude, longitude=longitude)
+        config_sections.set_section(config, "bikes", TouchscreenBikes(enabled=enabled, position=position))
     return None

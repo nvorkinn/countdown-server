@@ -205,8 +205,9 @@ answered as its provider stored it (the store contract's keys and schemas), not 
 or that the contract's model won't read, is `null` (and so are the weather warnings while its place isn't known). A device that isn't paired is a `409`, and Redis being down a `503` with
 `Retry-After`.
 
-Its bikes card and Bikes tab show the shared bikes and scooters near its config's `bikes.position`, which its owner
-sets on its settings page: **`GET /api/devices/bikes`** (`DeviceBikes`: `v1:bikes:<position>` as the bike-share
+Its bikes card and Bikes tab show the shared bikes and scooters near its config's `bikes.position`, which the setup's
+location step sets (the phone's own position, else the postcode's) and its owner can move on its settings page:
+**`GET /api/devices/bikes`** (`DeviceBikes`: `v1:bikes:<position>` as the bike-share
 provider stored it, the position rounded to 4 decimal places as `v1:sub:bikes` has it). `{"bikes": null}` with bike
 share off, with no position set, or with nothing stored there yet; a `409` and a `503` as for the panels. Not in
 getFeed: the touchscreen asks for it once a minute. A position says where its home is, so none is ever logged.
