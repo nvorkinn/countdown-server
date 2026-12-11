@@ -31,6 +31,7 @@ Routes and access rules are Docker labels on the service they belong to, not a s
 | `developer-provider` | Polls each screen's GitHub and AI plans for the developer panel (every 2 minutes, every 20 seconds while a release runs). |
 | `parcel-provider` | Reads each screen's active deliveries from the owner's Parcel account (every 20 minutes by day, not overnight) into `v1:parcels:<device id>`, and whether Parcel took the key into `v1:parcels-status:<device id>`. |
 | `nrk-provider` | Reads each touchscreen's podcasts from its owner's NRK account (favourites, then the shows pinned to it, each with its newest episodes and the owner's listening progress) every 15 minutes into `v1:podcasts:<device id>`. |
+| `bikes-map-provider` | Cuts the Bikes tab's map round each touchscreen's bike-share position (`broker/providers/bikes_map.py`) into the `countdown_bikes_map` volume, which the broker serves `GET /api/devices/bikes/map` from: when a position is new, and again monthly. |
 | `background-provider` | Makes the weather panel's photos for the touchscreens' places, one per part of each day, 45 minutes before it starts (OpenAI's `OPENAI_IMAGE_MODEL`, gpt-image-2.6-sunburst at medium quality, or a curated picture if it fails), into `v1:background:<weather key>` and `v1:background-image:<sha256>`. |
 | `caddy`, `tinyauth`, `pocket-id`, `socket-proxy` | The edge, in the compose profile `edge` (prod only): [caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy), the login in front of protected routes, the passkey-only identity provider behind it, and the read-only Docker socket proxy the first two use. |
 | `redis` | The store shared with countdown. A cache only: nothing on disk. On the compose network as `redis`, and on the host's `127.0.0.1:6379` for countdown. |
@@ -38,8 +39,8 @@ Routes and access rules are Docker labels on the service they belong to, not a s
 | `db-viewer` | [sqlite-web](https://github.com/coleifer/sqlite-web) on the broker's database, read-only, in the compose profile `db-viewer` (dev/QA only; see [Database](#database)). |
 | `redis-viewer` | [Redis Insight](https://redis.io/insight/) on the store, in the compose profile `redis-viewer` (dev/QA only; see [Redis](#redis)). |
 
-The six providers run the broker's own image with another command and the broker's secrets. The glow, developer, parcel
-and background providers open the database read-only; the music provider writes refreshed Spotify tokens back, and the
+The seven providers run the broker's own image with another command and the broker's secrets. The glow, developer,
+parcel, background and bikes map providers open the database read-only; the music provider writes refreshed Spotify tokens back, and the
 NRK provider renewed NRK tokens. Each wakes at once when
 a config is saved (`v1:sub:changed`).
 
@@ -209,6 +210,27 @@ sets on its settings page: **`GET /api/devices/bikes`** (`DeviceBikes`: `v1:bike
 provider stored it, the position rounded to 4 decimal places as `v1:sub:bikes` has it). `{"bikes": null}` with bike
 share off, with no position set, or with nothing stored there yet; a `409` and a `503` as for the panels. Not in
 getFeed: the touchscreen asks for it once a minute. A position says where its home is, so none is ever logged.
+
+The Bikes tab draws its map from **`GET /api/devices/bikes/map`** (getBikesMap): a PMTiles archive (spec version 3) of
+Protomaps' basemap (schema version 4) about 1.5 km each way round the same rounded position, zoom 12 up to the build's
+own maximum (15 in Protomaps' v4 builds; the tablet overzooms past it). The tablet reads it with the pmtiles JS
+library's FetchSource, in byte ranges: a `Range: bytes=a-b` is answered `206` with those bytes and `Content-Range`, one
+starting past the end (or that isn't one range of bytes) `416` with `Content-Range: bytes */<size>`, and a request
+without one with the whole archive (`200`); always with `Accept-Ranges: bytes`, `application/vnd.pmtiles` and a
+strong `ETag` that changes with each cut. CORS lets the tablet's page send `Range` and read `ETag`, `Content-Range` and
+`Accept-Ranges`. A `404` with bike share off, no position set, or no map cut yet; a `409` and a `503` as for getBikes.
+
+The maps are cut by the `bikes-map-provider` (`broker/providers/bikes_map.py`, `broker/services/bikes_map.py`) with
+the `pmtiles` CLI ([go-pmtiles](https://github.com/protomaps/go-pmtiles), a pinned release checked against its
+SHA-256 in the `Dockerfile`), from the newest daily planet build of schema 4 in
+[Protomaps' list](https://build-metadata.protomaps.dev/builds.json) (`https://build.protomaps.com/<YYYYMMDD>.pmtiles`),
+reading only the ranges it needs: a few MB in seconds. It reads the positions from the database (not
+`v1:sub:bikes`, which a Redis restart empties) every hour and when a config is saved (`v1:sub:changed`), cuts each one
+with no map yet and each map older than 30 days, and deletes the maps of positions no touchscreen is around any more.
+A cut is written beside its place and renamed into it, so the broker never serves half of one; one that fails keeps
+the last map and is tried again after half an hour. The maps are in the `countdown_bikes_map` volume (the provider
+writes it, the broker mounts it read-only at `BIKES_MAP_ROOT`, `/srv/bikes-map`), each named by the SHA-256 of its
+rounded position, so no position is in a file's name or the logs.
 
 Its Podcasts tab lists its owner's NRK favourites, then the shows pinned to it in its config's `podcasts`, each with
 its newest episodes and the owner's NRK listening progress: **`GET /api/devices/podcasts`** (`StoredPodcasts`, as the
@@ -647,7 +669,8 @@ Spotify app. A test fails if the environments' files don't set the same things.
 ### Backups
 
 The `broker_data` volume (the SQLite database, bound to `/opt/countdown-server/data/` on the host) and the `pocket_id_data` volume
-(every user and passkey) are the only state worth backing up.
+(every user and passkey) are the only state worth backing up. The `countdown_wizard` and `countdown_bikes_map` volumes
+are fetched and cut again whenever something in them is missing.
 
 The broker copies its database to `data/broker.db.bak-<revision>` (SQLite's backup API) whenever it starts with a migration
 to run, and not otherwise, so a release that changes the schema leaves the database as it was. That is the only copy: the

@@ -99,13 +99,22 @@ def arrivals(store: Redis, device_id: str) -> dict[str, Any]:
     }
 
 
+def bikes_position(store: Redis, device_id: str) -> str | None:
+    """Return the device's bike-share position as bike_share.member() rounds it, or None with none to show.
+
+    None with bike share off or no position set, and for an e-paper screen, which has no bike share. NotPairedError
+    for a device with no config in the store; raises RedisError.
+    """
+    settings = config(store, device_id)
+    return bike_share.position_member(settings.bikes) if isinstance(settings, TouchscreenConfig) else None
+
+
 def bikes(store: Redis, device_id: str) -> dict[str, Any]:
     """Return the device's DeviceBikes: what's stored at its bike-share position, as bike_share.member() rounds it.
 
     Null with bike share off or no position set (an e-paper screen has no bike share), or with nothing stored there.
     """
-    settings = config(store, device_id)
-    position = bike_share.position_member(settings.bikes) if isinstance(settings, TouchscreenConfig) else None
+    position = bikes_position(store, device_id)
     if position is None:
         return {"bikes": None}
     # Logged, if the contract's model won't read it, by its prefix alone: the rest of the key is where the home is.

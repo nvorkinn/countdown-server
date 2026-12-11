@@ -77,8 +77,11 @@ def app(tmp_path, monkeypatch, migrated_db):
     _set_app_env(monkeypatch, db_path)
 
     application = create_app()
-    # The phone wizards' bundles (services/wizard_bundles.py) go in a folder of the test's own.
-    application.config.update(TESTING=True, WIZARD_ROOT=str(tmp_path / "wizard"))
+    # The phone wizards' bundles (services/wizard_bundles.py) and the bike maps (services/bikes_map.py) go in folders of
+    # the test's own.
+    application.config.update(
+        TESTING=True, WIZARD_ROOT=str(tmp_path / "wizard"), BIKES_MAP_ROOT=str(tmp_path / "bikes-map")
+    )
     application.extensions["redis"] = FakeRedis()
     # The frame records' client (services/frame_record.py), which doesn't decode: empty until a test draws a frame.
     application.extensions["redis_bytes"] = fakeredis.FakeRedis()

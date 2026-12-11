@@ -38,6 +38,26 @@ FROM fetch AS lametro
 ARG LAMETRO_VERSION
 RUN python /fetch_geodata.py lametro /geodata
 
+# The pmtiles CLI (protomaps/go-pmtiles), which the bikes map provider cuts the Bikes tab's maps with
+# (broker/services/bikes_map.py): a release's Linux build for the image's architecture, checked against the SHA-256
+# GitHub lists for that release's file before it is unpacked. Renovate doesn't bump it: a new version takes both
+# digests by hand, from `gh release view v<version> -R protomaps/go-pmtiles --json assets`.
+FROM --platform=$BUILDPLATFORM python:${UV_PYTHON}-slim AS pmtiles
+ARG TARGETARCH
+ARG PMTILES_VERSION=1.31.2
+RUN case "$TARGETARCH" in \
+      amd64) arch=x86_64 sha256=3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f ;; \
+      arm64) arch=arm64 sha256=f8bd47e7ea866863489cad588fbaf2f31f42e5821f7a03f009b3769f05801cb1 ;; \
+      *) echo "No pmtiles build for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && python -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
+      "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/go-pmtiles_${PMTILES_VERSION}_Linux_${arch}.tar.gz" \
+      /pmtiles.tar.gz \
+    && printf '%s  %s\n' "$sha256" /pmtiles.tar.gz > /pmtiles.sha256 \
+    && sha256sum --check --strict /pmtiles.sha256 \
+    && mkdir /pmtiles \
+    && tar -xzf /pmtiles.tar.gz -C /pmtiles pmtiles
+
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
 # The Python .tool-versions pins (UV_PYTHON, above), which the tests run on.
@@ -73,6 +93,7 @@ COPY --from=zctas /geodata/ geodata/
 COPY --from=zcta_shapes /geodata/ geodata/
 COPY --from=mta /geodata/ geodata/
 COPY --from=lametro /geodata/ geodata/
+COPY --from=pmtiles /pmtiles/pmtiles /usr/local/bin/pmtiles
 COPY broker/ broker/
 COPY wsgi.py gunicorn.conf.py ./
 

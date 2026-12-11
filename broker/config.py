@@ -64,6 +64,9 @@ def load(app: Flask) -> None:
     # Where the phone wizards' bundles are unpacked, a folder per release (services/wizard_bundles.py): the volume
     # Caddy serves /wizard/ from (docker-compose.yml), which the broker writes and Caddy only reads.
     app.config["WIZARD_ROOT"] = os.environ.get("WIZARD_ROOT", "/srv/wizard")
+    # Where the Bikes tab's maps are kept, a file per bike-share position (services/bikes_map.py): the volume the bikes
+    # map provider cuts them into, which the broker only reads (getBikesMap).
+    app.config["BIKES_MAP_ROOT"] = os.environ.get("BIKES_MAP_ROOT", "/srv/bikes-map")
     app.config["CREDENTIAL_ENCRYPTION_KEY"] = os.environ["CREDENTIAL_ENCRYPTION_KEY"]
     # Unset (the default) turns GET /api/status/devices off.
     app.config["STATUS_TOKEN"] = os.environ.get("STATUS_TOKEN", "")

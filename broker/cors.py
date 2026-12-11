@@ -33,8 +33,10 @@ PATHS = frozenset(
 NOT_FOR_PAGES = frozenset({"/api/devices/soloist/key", "/api/devices/tailscale/key"})
 
 ALLOW_METHODS = "GET, POST, PUT, DELETE, OPTIONS"
-ALLOW_HEADERS = "Authorization, Content-Type, If-Match, If-None-Match"
-EXPOSE_HEADERS = "ETag"
+# Range and the three it's answered with for the Bikes tab's map (getBikesMap), which a PMTiles reader reads in byte
+# ranges with fetch: it reads the size from Content-Range, and starts again when the ETag changes.
+ALLOW_HEADERS = "Authorization, Content-Type, If-Match, If-None-Match, Range"
+EXPOSE_HEADERS = "ETag, Content-Range, Accept-Ranges"
 # How long a browser may keep a preflight's answer: an hour, so a touchscreen doesn't ask before every save.
 MAX_AGE_SECONDS = 3600
 

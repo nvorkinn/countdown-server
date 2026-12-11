@@ -5,7 +5,7 @@ cycles), or early on a `v1:sub:changed` message (a config was saved). SIGINT and
 failed cycle is logged and the next tick tries again; while Redis is unreachable the subscription is retried every
 RESUBSCRIBE_S, so a missed message only delays a change until the next tick.
 
-Every provider in the broker runs in it: the developer, music, glow, parcel and background providers.
+Every provider in the broker runs in it: the developer, music, glow, parcel, background, NRK and bikes map providers.
 """
 
 import logging
