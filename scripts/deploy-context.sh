@@ -27,6 +27,8 @@ secrets="$3"
 release="${RELEASE_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 dir="${PROJECT_DIR:-/opt/countdown-server}"
 BACKUPS_KEPT=5
+# The user Pocket ID runs as in its image (since Pocket ID 3), who must own its data volume.
+POCKET_ID_USER=65532:65532
 # Where Pocket ID's backups go, on the host (the daemon reads this path there, not on the runner).
 host_dir=/opt/countdown-server
 host_backups="$host_dir/backups"
@@ -122,6 +124,10 @@ if [ "$dry_run" != true ] && docker volume inspect pocket_id_data >/dev/null 2>&
   echo "Backed up Pocket ID's data to backups/$backup"
   docker run --rm -v "$host_backups:/backup" docker.io/library/alpine:3.22 \
     sh -c "ls -1t /backup/pocket-id-*.tar.gz | tail -n +$((BACKUPS_KEPT + 1)) | xargs -r rm -f"
+  # Pocket ID 3 runs as $POCKET_ID_USER, not as root, and won't start on a data folder it can't write. Pocket ID 2 wrote
+  # it as its PUID (1000), and a restored backup keeps the owners it was taken with, so hand it over on every deploy,
+  # after the backup above. Does nothing once it's done.
+  docker run --rm -v pocket_id_data:/data docker.io/library/alpine:3.22 chown -R "$POCKET_ID_USER" /data
 fi
 
 retry_lost_lease docker compose pull

@@ -681,7 +681,8 @@ copy restored over `data/broker.db` (an older image can't read a newer schema).
 `deploy-context.sh` tars Pocket ID's volume into `/opt/countdown-server/backups/` before each
 deploy (the newest 5 are kept); copy that folder off the host, since one disk failure takes both. To restore, stop
 `pocket-id`, extract a tarball into the volume (`docker run --rm -v pocket_id_data:/data -v "$PWD/backups:/backup"
-alpine tar -xzf /backup/<file> -C /data`) and start it again. Caddy's certificates are in the `caddy_data` volume: never remove it
+alpine sh -c 'tar -xzf /backup/<file> -C /data && chown -R 65532:65532 /data'`) and start it again: Pocket ID runs as
+65532 and won't start on data it can't write, and older backups were taken with the files owned by 1000. Caddy's certificates are in the `caddy_data` volume: never remove it
 (`docker compose down -v` would), or Caddy re-requests every certificate and hits Let's Encrypt's rate limits.
 
 ### Logs
