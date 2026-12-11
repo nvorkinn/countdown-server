@@ -10,6 +10,9 @@ name: Bump countdown-api
 # Commits added to the branch by hand (say, to follow a change in the contract) are kept: main is merged into the
 # branch, never rebased onto. Once main points at countdown-api's main by other means, the PR is closed.
 #
+# The PR's description is written only when the PR is opened; later runs leave it, and anything written into it by
+# hand, as it is, and list the countdown-api commits they bring in a PR comment instead.
+#
 # It needs the COUNTDOWN_API_BUMP_TOKEN secret, a fine-grained PAT with Contents and Pull requests read and write on
 # this repository: a push or PR made with the default GITHUB_TOKEN starts no workflows, so the PR's checks would never
 # run.
@@ -90,6 +93,8 @@ jobs:
             git switch -C "$BRANCH" origin/main
           fi
 
+          # What the branch pointed at before this run moves it, for the comment that says what the run brought.
+          before="$(git rev-parse "HEAD:$SUBMODULE")"
           if [ "$(git rev-parse "HEAD:$SUBMODULE")" != "$new" ]; then
             pin "$new"
             git commit -m "Point $SUBMODULE at countdown-api's main, ${new:0:7}"
@@ -113,18 +118,32 @@ jobs:
           fi
           git push origin "HEAD:refs/heads/$BRANCH"
 
-          body="$RUNNER_TEMP/body.md"
-          {
-            echo "Points \`$SUBMODULE\` at countdown-api's main, $UPSTREAM@${new:0:7}. Since $UPSTREAM@${base:0:7}, the commit main points at:"
-            echo
-            # Each commit's title, with its "#123"s pointing at countdown-api rather than at this repository.
-            gh api "repos/$UPSTREAM/compare/$base...$new" \
+          # Each commit's title from $1 to $2, with its "#123"s pointing at countdown-api rather than at this repository.
+          commits() {
+            gh api "repos/$UPSTREAM/compare/$1...$2" \
               --jq '.commits[] | "- \(env.UPSTREAM)@\(.sha[0:7]) \(.commit.message | split("\n")[0] | gsub("#(?<n>[0-9]+)"; "\(env.UPSTREAM)#\(.n)"))"'
-            echo
-            echo "Opened by the Bump countdown-api workflow, which keeps it up to date: every push to countdown-api's main lands on \`$BRANCH\` and this PR. Commits added to the branch by hand are kept."
-          } > "$body"
+          }
+
           if [ -n "$pr" ]; then
-            gh pr edit "$pr" --body-file "$body"
+            # The description is written once, when the PR is opened, and is then the PR's own to edit: a later run
+            # leaves it as it is and says what it moved in a comment, if it moved the pin at all.
+            if [ "$before" != "$new" ]; then
+              comment="$RUNNER_TEMP/comment.md"
+              {
+                echo "Moved \`$SUBMODULE\` on to countdown-api's main, $UPSTREAM@${new:0:7}. Since $UPSTREAM@${before:0:7}:"
+                echo
+                commits "$before" "$new"
+              } > "$comment"
+              gh pr comment "$pr" --body-file "$comment"
+            fi
           else
+            body="$RUNNER_TEMP/body.md"
+            {
+              echo "Points \`$SUBMODULE\` at countdown-api's main, $UPSTREAM@${new:0:7}. Since $UPSTREAM@${base:0:7}, the commit main points at:"
+              echo
+              commits "$base" "$new"
+              echo
+              echo "Opened by the Bump countdown-api workflow. Every later push to countdown-api's main lands on \`$BRANCH\` and this PR, with a comment listing what it brings. The workflow writes this description only when it opens the PR, so edit it freely, and commits added to the branch by hand are kept."
+            } > "$body"
             gh pr create --base main --head "$BRANCH" --title "Point $SUBMODULE at countdown-api's main" --body-file "$body"
           fi
