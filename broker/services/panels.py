@@ -1,13 +1,13 @@
-"""A device's weather, arrivals and notices, from the store alone: what a touchscreen draws its panels from.
+"""A device's weather, arrivals, notices and bikes, from the store alone: what a touchscreen draws its panels from.
 
 The render pool draws an e-paper screen's panels from what countdown's providers keep in Redis (the store contract's
 departures, weather and notices keys); a touchscreen draws its own, so the broker reads it the same values
-(routes/devices.py: getWeather, getArrivals, getNotices). Everything comes from the store: the device's config is the
-one the broker published there (`v1:config:<device id>`, so a device that isn't paired has none), and each panel's
-data is its provider's value, served as stored (MET Norway's warnings, stored for all of Norway, narrowed to those
-covering the device's place, as countdown's notice board narrows them). A value the contract's model won't read is
-logged and left out (null), as a missing one is: its provider is down, or hasn't got to it yet, or countdown wrote a
-shape the contract doesn't have.
+(routes/devices.py: getWeather, getArrivals, getNotices), and its bike share's (getBikes). Everything comes from the
+store: the device's config is the one the broker published there (`v1:config:<device id>`, so a device that isn't
+paired has none), and each panel's data is its provider's value, served as stored (MET Norway's warnings, stored for
+all of Norway, narrowed to those covering the device's place, as countdown's notice board narrows them). A value the
+contract's model won't read is logged and left out (null), as a missing one is: its provider is down, or hasn't got to
+it yet, or countdown wrote a shape the contract doesn't have.
 """
 
 import itertools
@@ -22,6 +22,7 @@ from countdown_api.models import (
     StopDepartures,
     StoredBackground,
     StoredBankHolidays,
+    StoredBikes,
     StoredBinCollections,
     StoredEnturSituations,
     StoredFloods,
@@ -35,11 +36,13 @@ from countdown_api.models import (
     StoredNwsAlerts,
     StoredRoadDisruptions,
     StoredStationDisruptions,
+    TouchscreenConfig,
 )
 from flask import current_app
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from broker.clients import mta
+from broker.services import bike_share
 from broker.services.household_address import member_of
 
 if TYPE_CHECKING:
@@ -94,6 +97,20 @@ def arrivals(store: Redis, device_id: str) -> dict[str, Any]:
             for stop, name, value in zip(stops, names, values, strict=True)
         ]
     }
+
+
+def bikes(store: Redis, device_id: str) -> dict[str, Any]:
+    """Return the device's DeviceBikes: what's stored at its bike-share position, as bike_share.member() rounds it.
+
+    Null with bike share off or no position set (an e-paper screen has no bike share), or with nothing stored there.
+    """
+    settings = config(store, device_id)
+    position = bike_share.position_member(settings.bikes) if isinstance(settings, TouchscreenConfig) else None
+    if position is None:
+        return {"bikes": None}
+    # Logged, if the contract's model won't read it, by its prefix alone: the rest of the key is where the home is.
+    stored = store.get(store_keys.bikes(position))
+    return {"bikes": _read(f"{store_keys.BIKES_PREFIX}<position>", stored, StoredBikes)}
 
 
 def notices(store: Redis, device_id: str) -> dict[str, Any]:

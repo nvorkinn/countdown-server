@@ -1,9 +1,10 @@
-"""Test a device's panels from the store (GET /api/devices/weather, /arrivals and /notices).
+"""Test a device's panels from the store (GET /api/devices/weather, /arrivals, /notices and /bikes).
 
 A touchscreen draws its own weather, arrivals and notices, from the values countdown's providers keep in Redis for the
 render pool: the store contract's departures, weather and notices keys. The broker reads them for the device's config
 as it published it there, and answers them as stored; device_panels.json is what each route answers for its config,
 and device_notices_norway.json what getNotices answers an Oslo one (MET Norway's warnings narrowed to its place).
+device_bikes.json is what getBikes answers for a bike share's config, from bikes.json's stored positions.
 """
 
 import json
@@ -12,7 +13,7 @@ import logging
 import pytest
 from countdown_api import fixtures
 from countdown_api import keys as store_keys
-from countdown_api.models import DeviceArrivals, DeviceNotices, DeviceWeather
+from countdown_api.models import DeviceArrivals, DeviceBikes, DeviceNotices, DeviceWeather
 
 from tests.routes.test_touchscreens import _auth, _paired, _registered
 
@@ -33,6 +34,9 @@ LOCATIONS = {place["postcode"]: place for place in fixtures.load("location.json"
 METALERTS = fixtures.load("metalerts.json")
 NORWAY = fixtures.load("device_notices_norway.json")
 BINS = fixtures.load("bins.json")
+BIKES = fixtures.load("bikes.json")
+DEVICE_BIKES = fixtures.load("device_bikes.json")
+EPAPER = fixtures.load("config_store.json")["value"]
 # touchscreen.json's Oslo board's household, whose stored bins device_notices_norway.json answers.
 OSLO_ADDRESS = fixtures.load("touchscreen.json")["config"]["notice_board"]["address"]
 
@@ -56,6 +60,8 @@ def _stored(app, device_id: str, config: dict | None = None) -> dict[str, str]:
     store[METALERTS["key"]] = json.dumps(METALERTS["value"])
     for household in BINS["addresses"]:
         store[household["key"]] = json.dumps(household["value"])
+    for position in BIKES["positions"]:
+        store[position["key"]] = json.dumps(position["value"])
     return store
 
 
@@ -318,7 +324,7 @@ def test_parcels_not_stored_yet_are_null(app, client, device):
     assert notices["met_office"] == MET_OFFICE["value"]
 
 
-@pytest.mark.parametrize("route", ["weather", "arrivals", "notices", "feed"])
+@pytest.mark.parametrize("route", ["weather", "arrivals", "notices", "bikes", "feed"])
 def test_a_device_not_paired_has_no_config_in_the_store_so_no_panels(app, client, route):
     device_id = _registered(app, client)
     assert store_keys.config(device_id) not in app.extensions["redis"].strings
@@ -328,7 +334,7 @@ def test_a_device_not_paired_has_no_config_in_the_store_so_no_panels(app, client
     assert response.status_code == 409
 
 
-@pytest.mark.parametrize("route", ["weather", "arrivals", "notices", "feed"])
+@pytest.mark.parametrize("route", ["weather", "arrivals", "notices", "bikes", "feed"])
 def test_redis_down_is_a_503_to_try_again(app, client, device, route):
     app.extensions["redis"].fail = True
 
@@ -338,7 +344,84 @@ def test_redis_down_is_a_503_to_try_again(app, client, device, route):
     assert response.headers["Retry-After"] == "5"
 
 
-@pytest.mark.parametrize("route", ["weather", "arrivals", "notices", "feed"])
+@pytest.mark.parametrize("route", ["weather", "arrivals", "notices", "bikes", "feed"])
 def test_the_panels_need_the_devices_secret(client, device, route):
     assert client.get(f"/api/devices/{route}").status_code == 401
     assert client.get(f"/api/devices/{route}", headers=_auth("not-the-secret-at-all")).status_code == 401
+
+
+def _with_bikes(app, device: str, bikes) -> None:
+    """Store the example's config for the device with `bikes` as its bike share (TouchscreenBikes, or None)."""
+    _stored(app, device, {**PANELS["config"], "bikes": bikes})
+
+
+@pytest.mark.parametrize("example", DEVICE_BIKES["devices"], ids=lambda example: example["device_id"])
+def test_bikes_are_whats_stored_at_the_rounded_position_as_the_contracts_example(app, client, device, example):
+    _with_bikes(app, device, example["bikes_config"])
+
+    response = client.get("/api/devices/bikes", headers=_auth())
+
+    assert response.status_code == 200
+    assert response.get_json() == example["answer"]
+    DeviceBikes.model_validate(response.get_json())
+
+
+@pytest.mark.parametrize(
+    "bikes",
+    [
+        None,
+        {"enabled": False, "position": DEVICE_BIKES["devices"][0]["bikes_config"]["position"]},
+        {"enabled": True, "position": None},
+        "left out",
+    ],
+    ids=["off", "switched-off", "no-position", "left-out"],
+)
+def test_bikes_are_null_with_bike_share_off_or_no_position(app, client, device, bikes):
+    if bikes == "left out":
+        _stored(app, device)
+    else:
+        _with_bikes(app, device, bikes)
+
+    response = client.get("/api/devices/bikes", headers=_auth())
+
+    assert (response.status_code, response.get_json()) == (200, {"bikes": None})
+
+
+def test_bikes_not_stored_yet_are_null(app, client, device):
+    # Somewhere the provider hasn't got to yet: nothing at its position.
+    _with_bikes(app, device, {"enabled": True, "position": {"latitude": 48.8566, "longitude": 2.3522}})
+
+    response = client.get("/api/devices/bikes", headers=_auth())
+
+    assert (response.status_code, response.get_json()) == (200, {"bikes": None})
+
+
+def test_bikes_with_nothing_near_are_the_empty_value_stored(app, client, device):
+    kennington = next(position for position in BIKES["positions"] if not position["value"]["systems"])
+    _with_bikes(app, device, {"enabled": True, "position": kennington["value"]["position"]})
+
+    response = client.get("/api/devices/bikes", headers=_auth())
+
+    assert response.get_json() == {"bikes": kennington["value"]}
+
+
+def test_bikes_the_contract_wont_read_are_null_and_logged_without_the_position(app, client, device, caplog):
+    midtown = DEVICE_BIKES["devices"][0]
+    _with_bikes(app, device, midtown["bikes_config"])
+    app.extensions["redis"].strings[store_keys.bikes("40.7580,-73.9855")] = json.dumps({"fetched_at": "never"})
+
+    with caplog.at_level(logging.WARNING):
+        response = client.get("/api/devices/bikes", headers=_auth())
+
+    assert response.get_json() == {"bikes": None}
+    assert "v1:bikes:<position> isn't the contract's StoredBikes" in caplog.text
+    assert "40.75" not in caplog.text
+    assert "73.98" not in caplog.text
+
+
+def test_an_epaper_screen_has_no_bike_share(app, client, device):
+    _stored(app, device, EPAPER)
+
+    response = client.get("/api/devices/bikes", headers=_auth())
+
+    assert (response.status_code, response.get_json()) == (200, {"bikes": None})

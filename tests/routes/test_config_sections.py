@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from countdown_api import fixtures
+from countdown_api import keys as store_keys
 from countdown_api.models import ConfigVersion, PlaceSearchResult, StopSearchResult, TouchscreenConfig
 from pydantic import TypeAdapter
 
@@ -238,6 +239,87 @@ def test_an_epaper_screen_has_no_lights_section(paired_client):
 
     assert response.status_code == 404
     assert "lights" not in client.get(CONFIG_URL, query_string=query).get_json()
+
+
+# device_bikes.json's Midtown touchscreen's bike share, and the v1:sub:bikes member it rounds to (bikes.json's key).
+BIKES = fixtures.load("device_bikes.json")["devices"][0]["bikes_config"]
+BIKES_MEMBER = "40.7580,-73.9855"
+SUB_BIKES = store_keys.subscription(store_keys.BIKES)
+
+
+def test_a_touchscreen_saves_its_bike_share_and_is_subscribed_at_its_rounded_position(app, client, touchscreen):
+    # None until it's set, as a config from before bike share reads.
+    assert client.get(CONFIG_URL, headers=_auth()).get_json()["bikes"] is None
+    etag = _version(client, headers=_auth())
+
+    response = _save(client, "bikes", BIKES, etag, headers=_auth())
+
+    # The position as sent: only the member it's subscribed under is rounded.
+    assert (response.status_code, response.get_json()["bikes"]) == (200, BIKES)
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, touchscreen).bikes == BIKES
+    assert app.extensions["redis"].sets[SUB_BIKES] == {BIKES_MEMBER}
+    # Switched off, it keeps its position for next time, and isn't subscribed any more.
+    off = {**BIKES, "enabled": False}
+    response = _save(client, "bikes", off, response.headers["ETag"], headers=_auth())
+    assert (response.status_code, response.get_json()["bikes"]) == (200, off)
+    assert SUB_BIKES not in app.extensions["redis"].sets
+
+
+def test_bike_share_left_out_of_a_section_is_on_with_no_position(app, client, touchscreen):
+    response = _save(client, "bikes", {}, _version(client, headers=_auth()), headers=_auth())
+
+    assert (response.status_code, response.get_json()["bikes"]) == (200, {"enabled": True, "position": None})
+    assert SUB_BIKES not in app.extensions["redis"].sets
+
+
+def test_null_bikes_turns_a_touchscreens_bike_share_off(app, client, touchscreen):
+    saved = _save(client, "bikes", BIKES, _version(client, headers=_auth()), headers=_auth())
+    null = {"data": b"null", "content_type": "application/json"}
+
+    response = client.put(f"{CONFIG_URL}/bikes", headers={**_auth(), "If-Match": saved.headers["ETag"]}, **null)
+
+    assert (response.status_code, response.get_json()["bikes"]) == (200, None)
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, touchscreen).bikes is None
+    assert SUB_BIKES not in app.extensions["redis"].sets
+
+
+@pytest.mark.parametrize(
+    "bikes",
+    [
+        {"enabled": True, "position": {"latitude": 91, "longitude": 0}},
+        {"enabled": True, "position": {"latitude": 0, "longitude": -180.5}},
+        {"enabled": True, "position": {"latitude": 51.5}},
+        {"enabled": True, "position": {"latitude": 51.5, "longitude": 0, "accuracy": 10}},
+        {"enabled": True, "position": "40.7580,-73.9855"},
+    ],
+)
+def test_a_bike_share_the_contract_doesnt_allow_is_refused(app, client, touchscreen, bikes):
+    response = _save(client, "bikes", bikes, _version(client, headers=_auth()), headers=_auth())
+
+    assert response.status_code == 400
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, touchscreen).bikes is None
+
+
+def test_the_settings_site_saves_a_touchscreens_bike_share(client, touchscreen):
+    query = {"device_id": touchscreen}
+
+    response = _save(client, "bikes", BIKES, _version(client, query_string=query), query_string=query)
+
+    assert (response.status_code, response.get_json()["bikes"]) == (200, BIKES)
+
+
+def test_an_epaper_screen_has_no_bike_share_section(paired_client):
+    client, device_id, _ = paired_client
+    query = {"device_id": device_id}
+    etag = _version(client, query_string=query)
+
+    response = _save(client, "bikes", BIKES, etag, query_string=query)
+
+    assert response.status_code == 404
+    assert "bikes" not in client.get(CONFIG_URL, query_string=query).get_json()
 
 
 def test_a_touchscreen_groups_its_arrivals_by_route_and_a_save_without_the_switch_keeps_it(app, client, touchscreen):

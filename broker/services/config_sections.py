@@ -1,7 +1,7 @@
 """Saving a device's config a section at a time (PUT /api/devices/config/{section}), and the config's version.
 
 A section is a top-level field of the contract's ConfigResponse that isn't read-only or the server's own (the
-contract's ConfigSection): `arrivals`, `style`, `lyrics`, `holidays`, `podcasts`, `lights`, and the flat
+contract's ConfigSection): `arrivals`, `style`, `lyrics`, `holidays`, `podcasts`, `lights`, `bikes`, and the flat
 `clock_format` and `language` too.
 A save replaces one whole: the route puts the value into the config as it stands and validates the result with the
 device type's model, and set() then writes that section to the device's settings (DeviceConfig), as the settings
@@ -23,6 +23,7 @@ from countdown_api.models import (
     EpaperStyle,
     NoticeBoard,
     Parcels,
+    TouchscreenBikes,
     TouchscreenConfig,
     TouchscreenDisplay,
     TouchscreenHolidays,
@@ -220,6 +221,11 @@ def _lights(config: DeviceConfig, value: TouchscreenLights | None) -> str | None
     return None
 
 
+def _bikes(config: DeviceConfig, value: TouchscreenBikes | None) -> None:
+    """Save the bike share, or none at all (null): off. The position is kept as sent; only its member is rounded."""
+    config.bikes = value.model_dump(mode="json") if value is not None else None
+
+
 def _parcels(config: DeviceConfig, value: Parcels) -> None:
     config.parcels_enabled = value.enabled
     # Left out (a device older than them), each stays as saved; a sent null days_ahead is any day.
@@ -265,9 +271,10 @@ SETTERS: dict[str, Callable[[DeviceConfig, Any], str | None]] = {
     "holidays": _holidays,
     "podcasts": _podcasts,
     "lights": _lights,
+    "bikes": _bikes,
 }
 # The sections a save may send null for, which clears them: the others always have a value.
-NULLABLE = frozenset({"lights"})
+NULLABLE = frozenset({"lights", "bikes"})
 
 
 def sections(model: type[EpaperConfig | TouchscreenConfig]) -> frozenset[str]:

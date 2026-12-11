@@ -204,6 +204,12 @@ answered as its provider stored it (the store contract's keys and schemas), not 
 or that the contract's model won't read, is `null` (and so are the weather warnings while its place isn't known). A device that isn't paired is a `409`, and Redis being down a `503` with
 `Retry-After`.
 
+Its bikes card and Bikes tab show the shared bikes and scooters near its config's `bikes.position`, which its owner
+sets on its settings page: **`GET /api/devices/bikes`** (`DeviceBikes`: `v1:bikes:<position>` as the bike-share
+provider stored it, the position rounded to 4 decimal places as `v1:sub:bikes` has it). `{"bikes": null}` with bike
+share off, with no position set, or with nothing stored there yet; a `409` and a `503` as for the panels. Not in
+getFeed: the touchscreen asks for it once a minute. A position says where its home is, so none is ever logged.
+
 Its Podcasts tab lists its owner's NRK favourites, then the shows pinned to it in its config's `podcasts`, each with
 its newest episodes and the owner's NRK listening progress: **`GET /api/devices/podcasts`** (`StoredPodcasts`, as the
 NRK provider stored it in `v1:podcasts:<device id>`; `{"fetched_at": null, "shows": []}` while there's none, or while
@@ -374,8 +380,9 @@ the providers' data for it is deleted from Redis too (`broker/services/device_ke
 
 SQLite is the source of truth; Redis holds what countdown reads. The broker writes:
 
-- `v1:sub:<source>`: what the providers should fetch (stops, weather places, postcodes, household addresses, devices),
-  then publishes
+- `v1:sub:<source>`: what the providers should fetch (stops, weather places, postcodes, household addresses, devices,
+  and the bike-share positions of the paired touchscreens with it on, each rounded to 4 decimal places), then
+  publishes
   `v1:sub:changed`;
 - `v1:background-place:<weather key>`: for each member of `v1:sub:background` (the places the paired touchscreens
   show), its name, country and the postcodes of their notice boards, written in the subscriptions' transaction and

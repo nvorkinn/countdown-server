@@ -412,6 +412,10 @@ class DeviceConfig(Model):
     # spells them: {"home_assistant_url": ..., "entities": [{"entity_id": ..., "name": ...}]}, a light's name left out
     # when it has none. None for none: no light controls. No secret: Home Assistant's token is never here.
     lights: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    # The touchscreen's bike share (the config's `bikes`, TouchscreenBikes), as the contract spells it: {"enabled": ...,
+    # "position": {"latitude": ..., "longitude": ...} or None}. None for none: off. The position says where its home
+    # is: never logged.
+    bikes: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
     device: Mapped[Device] = relationship(back_populates="config")
 

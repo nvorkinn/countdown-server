@@ -65,6 +65,7 @@ from broker.services import (
     accounts,
     assignments,
     background_places,
+    bike_share,
     config_sections,
     config_store,
     frame_image,
@@ -161,6 +162,9 @@ def _subscriptions() -> dict[str, set[str]]:
         "address": set(),
         # The touchscreens with podcasts on whose owner has NRK linked, for the NRK provider.
         "nrk": set(),
+        # The positions the paired touchscreens with bike share on are around, for the bike-share provider: each
+        # rounded as bike_share.member() rounds it ("40.7580,-73.9855"), as getBikes reads it.
+        "bikes": bike_share.members(),
     }
 
     # The users with a Parcel API key: a screen showing parcels is polled only if its owner has one.
@@ -235,7 +239,7 @@ def _write_subscriptions_to_redis() -> None:
             pipe.execute()
     except RedisError as e:
         # The error's type only: a failed pipeline's text quotes its commands, and SADD v1:sub:postcode's has postcodes
-        # (as has SET v1:background-place's), and SADD v1:sub:address's addresses.
+        # (as has SET v1:background-place's), SADD v1:sub:address's addresses, and SADD v1:sub:bikes's positions.
         current_app.logger.warning("Couldn't publish subscriptions to Redis (%s)", type(e).__name__)
 
 

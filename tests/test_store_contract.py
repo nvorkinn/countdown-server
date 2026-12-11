@@ -29,6 +29,8 @@ PAIRING = fixtures.load("pairing_key.json")
 SUBSCRIPTIONS = fixtures.load("subscriptions.json")
 TOUCHSCREEN = fixtures.load("touchscreen.json")
 PLACE = fixtures.load("background_place.json")
+BIKES = fixtures.load("bikes.json")
+DEVICE_BIKES = fixtures.load("device_bikes.json")
 OSLO = PLACE["weather_key"]
 LONDON = "london-gb-2643743"
 
@@ -107,8 +109,12 @@ def _add_touchscreen(
     paired=True,
     postcode=TOUCHSCREEN["config"]["notice_board"]["postcode"],
     place=("Oslo", PLACE["value"]["name"], PLACE["value"]["country"], 3143244),
+    bikes=None,
 ) -> None:
-    """Add a screen showing `place` (name, label, country, Open-Meteo's id): by default, touchscreen.json's."""
+    """Add a screen showing `place` (name, label, country, Open-Meteo's id): by default, touchscreen.json's.
+
+    `bikes` is its bike share as the config has it (TouchscreenBikes), none (off) by default.
+    """
     name, label, country, place_id = place
     with app.app_context():
         now = datetime.now(UTC)
@@ -128,6 +134,7 @@ def _add_touchscreen(
             weather_country_code=country,
             postcode=postcode,
             tfl_stop_ids=[stop["id"] for stop in TOUCHSCREEN["config"]["arrivals"]["stops"]],
+            bikes=bikes,
         )
         db.session.add(device)
         db.session.commit()
@@ -153,10 +160,11 @@ def test_the_subscriptions_written_are_the_contracts_example(app, fake_redis):
     _write_subscriptions(app)
 
     assert SUBSCRIPTIONS["devices"] == ["config_store.json", "pairing_key.json", "touchscreen.json"]
+    # Every source's set, and one nothing wants (v1:sub:bikes: none of them has bike share on) is no key at all.
+    assert set(SUBSCRIPTIONS["sets"]) == {store_keys.subscription(source) for source in store_keys.SOURCES}
     assert {key: sorted(members) for key, members in fake_redis.sets.items()} == {
-        key: sorted(members) for key, members in SUBSCRIPTIONS["sets"].items()
+        key: sorted(members) for key, members in SUBSCRIPTIONS["sets"].items() if members
     }
-    assert set(fake_redis.sets) == {store_keys.subscription(source) for source in store_keys.SOURCES}
     assert fake_redis.published == [(SUBSCRIPTIONS["channel"], SUBSCRIPTIONS["message"])]
 
 
@@ -240,7 +248,7 @@ def test_a_place_no_touchscreen_shows_any_more_is_deleted(app, fake_redis):
 
 
 def test_a_store_that_cant_be_reached_logs_no_place_or_postcode(app, fake_redis, caplog):
-    _add_touchscreen(app, "aaaaaaaaaaaa")
+    _add_touchscreen(app, "aaaaaaaaaaaa", bikes=DEVICE_BIKES["devices"][0]["bikes_config"])
     fake_redis.fail = True
 
     _write_subscriptions(app)
@@ -248,6 +256,37 @@ def test_a_store_that_cant_be_reached_logs_no_place_or_postcode(app, fake_redis,
     assert "Couldn't publish subscriptions to Redis (ConnectionError)" in caplog.text
     assert "0150" not in caplog.text
     assert "Oslo" not in caplog.text
+    assert "40.75" not in caplog.text
+    assert "-73.98" not in caplog.text
+
+
+def _bikes(latitude: float, longitude: float, *, enabled: bool = True) -> dict:
+    return {"enabled": enabled, "position": {"latitude": latitude, "longitude": longitude}}
+
+
+def test_the_bike_share_positions_are_the_paired_touchscreens_with_it_on_rounded_as_getbikes_reads_them(
+    app, fake_redis
+):
+    midtown = DEVICE_BIKES["devices"][0]["bikes_config"]
+    _add_touchscreen(app, "aaaaaaaaaaaa", bikes=midtown)
+    # A neighbour in the same building, a metre away: the same member, so the provider asks once.
+    _add_touchscreen(app, "bbbbbbbbbbbb", bikes=_bikes(40.758031, -73.985471))
+    # Oslo, as bikes.json has it, and a position just east of Greenwich, whose longitude rounds to zero.
+    _add_touchscreen(app, "cccccccccccc", bikes=_bikes(59.92271, 10.75858))
+    _add_touchscreen(app, "dddddddddddd", bikes=_bikes(51.4893, -0.00001))
+    # Not subscribed: bike share off, no position yet (device_bikes.json's second), unpaired, and an e-paper screen.
+    _add_touchscreen(app, "eeeeeeeeeeee", bikes=_bikes(48.8566, 2.3522, enabled=False))
+    _add_touchscreen(app, "ffffffffffff", bikes=DEVICE_BIKES["devices"][1]["bikes_config"])
+    _add_touchscreen(app, "111111111111", bikes=_bikes(52.52, 13.405), paired=False)
+    _add_touchscreen(app, "222222222222", bikes=_bikes(41.9028, 12.4964), kind="epaper")
+
+    _write_subscriptions(app)
+
+    members = fake_redis.sets[store_keys.subscription(store_keys.BIKES)]
+    assert members == {"40.7580,-73.9855", "59.9227,10.7586", "51.4893,0.0000"}
+    # Each is the position a key of the contract's example is for, as the provider writes it.
+    stored = {position["key"] for position in BIKES["positions"]}
+    assert {store_keys.bikes("40.7580,-73.9855"), store_keys.bikes("59.9227,10.7586")} <= stored
 
 
 def test_the_pace_a_provider_writes_is_read_as_a_hint(app):

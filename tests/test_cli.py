@@ -332,6 +332,7 @@ def test_redis_subs_counts_each_source(app):
         "nrk: 0",
         "mta: 0",
         "lametro: 0",
+        "bikes: 0",
     ]
 
 
@@ -349,6 +350,14 @@ def test_redis_subs_never_shows_the_postcodes(app):
     result = _run(app, "subs", "postcode")
 
     assert result.output.strip() == "postcode: 1 (not shown)"
+
+
+def test_redis_subs_never_shows_the_bike_share_positions(app):
+    _redis(app).sadd("v1:sub:bikes", "40.7580,-73.9855")
+
+    result = _run(app, "subs", "bikes")
+
+    assert result.output.strip() == "bikes: 1 (not shown)"
 
 
 def test_redis_subs_rejects_an_unknown_source(app):

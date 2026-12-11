@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from html import unescape
 
 from countdown_api import fixtures
+from countdown_api import keys as store_keys
 from countdown_api.models import ConfigResponse, DeviceRegistration, TouchscreenConfig
 from pydantic import TypeAdapter
 
@@ -321,6 +322,31 @@ def test_a_save_without_lights_keeps_them_and_a_null_turns_them_off(app, client)
         assert db.session.get_one(DeviceConfig, device_id).lights is None
 
 
+def test_a_save_without_bike_share_keeps_it_and_a_change_to_it_is_subscribed(app, client):
+    bikes = fixtures.load("device_bikes.json")["devices"][0]["bikes_config"]
+    sub = store_keys.subscription(store_keys.BIKES)
+    device_id = _paired(app, client)
+    with app.app_context():
+        db.session.get_one(DeviceConfig, device_id).bikes = bikes
+        db.session.commit()
+    # An older touchscreen's save, from before the config had bike share.
+    sent = {key: value for key, value in _saved_with(client, clock_format="12h").items() if key != "bikes"}
+
+    response = client.put(CONFIG_URL, json=sent, headers=_auth())
+
+    assert (response.status_code, response.get_json()["bikes"]) == (200, bikes)
+    # Moved a few streets, it's subscribed where it is now; sent as null, bike share is off.
+    moved = {"enabled": True, "position": {"latitude": 40.7527, "longitude": -73.9772}}
+    response = client.put(CONFIG_URL, json=_saved_with(client, bikes=moved), headers=_auth())
+    assert (response.status_code, response.get_json()["bikes"]) == (200, moved)
+    assert app.extensions["redis"].sets[sub] == {"40.7527,-73.9772"}
+    response = client.put(CONFIG_URL, json=_saved_with(client, bikes=None), headers=_auth())
+    assert (response.status_code, response.get_json()["bikes"]) == (200, None)
+    assert sub not in app.extensions["redis"].sets
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, device_id).bikes is None
+
+
 def test_a_save_with_lights_the_contract_or_the_server_doesnt_allow_is_refused(app, client):
     device_id = _paired(app, client)
     lights = TOUCHSCREEN["save"]["lights"]
@@ -482,7 +508,7 @@ def test_a_save_that_changes_what_only_the_settings_site_does_is_refused(app, cl
     ):
         response = client.put(CONFIG_URL, json=wrong, headers=_auth())
         assert response.status_code == 400
-        assert "only clock_format" in response.get_json()["error"]
+        assert "only bikes, clock_format" in response.get_json()["error"]
 
     with app.app_context():
         assert db.session.get_one(DeviceConfig, device_id).theme == "day"
