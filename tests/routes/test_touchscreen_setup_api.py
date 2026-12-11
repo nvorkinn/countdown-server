@@ -1,7 +1,8 @@
 """Test the location step of the phone wizard's API (/device/<id>/setup/api/location/...).
 
 The phone posts where it is, picks or types a postcode, ticks the stops near it, and the save sets the touchscreen's
-notice board, weather and arrivals and ends the step. Positions are posted, never in an address, and nothing is logged.
+notice board, weather, arrivals and bike share and ends the step. Positions are posted, never in an address, and
+nothing is logged.
 The Spotify and Soloist key calls are in test_touchscreen_setup_status.py, with the steps they belong to.
 
 What each route takes and answers is the store contract's, whose examples are its fixture setup_wizard.json (and
@@ -14,6 +15,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 import responses
 from countdown_api import fixtures
+from countdown_api import keys as store_keys
 from countdown_api.models import (
     NearbyPostcode,
     NearPostcodesRequest,
@@ -31,7 +33,7 @@ from broker.clients.tfl import API_BASE as TFL
 from broker.db import db
 from broker.models import DeviceConfig, TouchscreenSetup
 from broker.routes import setup_api
-from broker.services import geoip
+from broker.services import bike_share, geoip
 from tests.routes.test_touchscreen_setup_status import _api, _following, _key_saved, _report, _status
 from tests.routes.test_touchscreens import _auth
 
@@ -41,6 +43,9 @@ POSITION = EXAMPLE["near_postcodes_request"]
 POSTCODE = EXAMPLE["postcode"]
 LONDON = WIZARD["london_stops"]
 TICKED = WIZARD["save_request"]["stops"]
+# The phone's own position, sent with a postcode offered near it: the touchscreen's bike share is around it.
+PHONE = WIZARD["save_request"]["phone_position"]
+SUB_BIKES = store_keys.subscription(store_keys.BIKES)
 PLACE = {
     "id": 2643743,
     "name": "London",
@@ -340,10 +345,15 @@ def test_a_postcode_that_cant_be_looked_up_can_be_tried_again(client, at_locatio
 @responses.activate
 def test_the_save_sets_the_postcode_the_weather_and_the_stops_and_ends_the_step(app, client, at_location, monkeypatch):
     _weather_is(monkeypatch)
-    # The contract's example: the postcode as it was answered, its position, and the values of two of its results.
+    # The contract's example: the postcode as it was answered, its position, the phone's (the postcode was offered near
+    # it), and the values of two of its results.
     body = WIZARD["save_request"]
     SetupSaveRequest.model_validate(body)
-    assert body == {key: POSTCODE[key] for key in ("postcode", "latitude", "longitude")} | {"stops": TICKED}
+    assert body == {key: POSTCODE[key] for key in ("postcode", "latitude", "longitude")} | {
+        "phone_position": PHONE,
+        "stops": TICKED,
+    }
+    assert {key: POSITION[key] for key in ("latitude", "longitude")} == PHONE
     assert all(stop in [found["value"] for found in LONDON["stations"] + LONDON["bus_stops"]] for stop in TICKED)
 
     answer = _post(client, at_location, "save", body)
@@ -355,12 +365,18 @@ def test_the_save_sets_the_postcode_the_weather_and_the_stops_and_ends_the_step(
         assert config.postcode == POSTCODE["postcode"]
         assert (config.weather_place_id, config.weather_location) == (PLACE["id"], "London")
         assert config.tfl_stop_ids == ["940GZZLUKNG", "490014501K"]
+        assert config.bikes == {"enabled": True, "position": PHONE}
         assert db.session.get_one(TouchscreenSetup, at_location).location_done_at is not None
     # Both screens move on, and the touchscreen reads what was saved in its config.
     assert _status(client).step == "presence"
     saved = client.get("/api/devices/config", headers=_auth()).get_json()
     assert saved["notice_board"]["postcode"] == POSTCODE["postcode"]
     assert [stop["id"] for stop in saved["arrivals"]["stops"]] == ["940GZZLUKNG", "490014501K"]
+    assert saved["bikes"] == {"enabled": True, "position": PHONE}
+    # The bike-share provider is told of it, rounded.
+    redis = app.extensions["redis"]
+    assert redis.sets[SUB_BIKES] == {bike_share.member(PHONE["latitude"], PHONE["longitude"])}
+    assert ("v1:sub:changed", "") in redis.published
 
 
 @responses.activate
@@ -534,6 +550,130 @@ def test_when_tfl_fails_the_postcode_is_saved_without_stops_logging_no_position(
 
     assert (answer["stations"], answer["bus_stops"], answer["saved"]["stop_count"]) == ([], [], 0)
     assert str(POSTCODE["latitude"]) not in caplog.text
+
+
+# --- the bike share ---------------------------------------------------------------------------------
+
+POSTCODES_POSITION = {"latitude": POSTCODE["latitude"], "longitude": POSTCODE["longitude"]}
+MIDTOWN = {"latitude": 40.758031, "longitude": -73.985469}
+NOT_POSITIONS = [
+    None,
+    {"latitude": PHONE["latitude"]},
+    {"latitude": PHONE["latitude"], "longitude": None},
+    f"{PHONE['latitude']},{PHONE['longitude']}",
+    [PHONE["latitude"], PHONE["longitude"]],
+    {"latitude": 91, "longitude": PHONE["longitude"]},
+    {"latitude": PHONE["latitude"], "longitude": -180.5},
+    {"latitude": True, "longitude": PHONE["longitude"]},
+    {"latitude": str(PHONE["latitude"]), "longitude": str(PHONE["longitude"])},
+]
+
+
+def _bikes_saved(app, device_id, bikes):
+    with app.app_context():
+        db.session.get_one(DeviceConfig, device_id).bikes = bikes
+        db.session.commit()
+
+
+def _bikes(app, device_id):
+    with app.app_context():
+        return db.session.get_one(DeviceConfig, device_id).bikes
+
+
+def _subscribed(app):
+    return app.extensions["redis"].sets.get(SUB_BIKES, set())
+
+
+def _member(position):
+    return bike_share.member(position["latitude"], position["longitude"])
+
+
+def _no_stops_near(monkeypatch):
+    _weather_is(monkeypatch)
+    _postcodes_io_knows()
+    _tfl_finds()
+
+
+@responses.activate
+def test_a_postcode_typed_puts_the_bike_share_at_its_position(app, client, at_location):
+    body = {key: value for key, value in WIZARD["save_request"].items() if key != "phone_position"}
+
+    _post(client, at_location, "save", body)
+
+    assert _bikes(app, at_location) == {"enabled": True, "position": POSTCODES_POSITION}
+    assert _subscribed(app) == {_member(POSTCODES_POSITION)}
+
+
+@pytest.mark.parametrize("bikes", [None, {"enabled": False, "position": MIDTOWN}])
+@responses.activate
+def test_with_no_position_at_all_the_bike_share_stays_as_it_was(app, client, at_location, bikes):
+    _bikes_saved(app, at_location, bikes)
+
+    _post(client, at_location, "save", {"postcode": POSTCODE["postcode"], "stops": TICKED})
+
+    assert _bikes(app, at_location) == bikes
+    assert not _subscribed(app)
+
+
+@pytest.mark.parametrize("call", ["save", "postcode"])
+@pytest.mark.parametrize("phone", NOT_POSITIONS)
+@responses.activate
+def test_a_phone_position_that_isnt_one_is_none(app, client, at_location, monkeypatch, caplog, call, phone):
+    _no_stops_near(monkeypatch)
+    body = (
+        WIZARD["save_request"] | {"phone_position": phone}
+        if call == "save"
+        else {"postcode": POSTCODE["postcode"], "phone_position": phone}
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        response = _api(client, at_location, f"location/{call}", body)
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert _bikes(app, at_location) == {"enabled": True, "position": POSTCODES_POSITION}
+    for degree in (PHONE["latitude"], PHONE["longitude"]):
+        assert str(degree) not in caplog.text
+        assert str(degree) not in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@responses.activate
+def test_the_save_moves_the_bike_share_and_keeps_it_on_or_off(app, client, at_location, enabled):
+    _bikes_saved(app, at_location, {"enabled": enabled, "position": MIDTOWN})
+
+    _post(client, at_location, "save", WIZARD["save_request"])
+
+    assert _bikes(app, at_location) == {"enabled": enabled, "position": PHONE}
+    assert _subscribed(app) == ({_member(PHONE)} if enabled else set())
+
+
+@pytest.mark.parametrize(("phone", "around"), [(PHONE, PHONE), (None, POSTCODES_POSITION)])
+@responses.activate
+def test_a_postcode_saved_at_once_puts_the_bike_share_around_the_phone_else_the_postcode(
+    app, client, at_location, monkeypatch, phone, around
+):
+    _no_stops_near(monkeypatch)
+    body = {"postcode": POSTCODE["postcode"]} | ({"phone_position": phone} if phone else {})
+    SetupPostcodeRequest.model_validate(body)
+
+    assert _post(client, at_location, "postcode", body)["saved"] is not None
+
+    assert _bikes(app, at_location) == {"enabled": True, "position": around}
+    assert _subscribed(app) == {_member(around)}
+    assert ("v1:sub:changed", "") in app.extensions["redis"].published
+
+
+@responses.activate
+def test_a_refused_save_leaves_the_bike_share_and_says_nothing_of_the_phones_position(app, client, at_location, caplog):
+    with caplog.at_level(logging.DEBUG):
+        refused = _api(client, at_location, "location/save", WIZARD["save_request"] | {"postcode": "nowhere"})
+        malformed = _api(client, at_location, "location/save", WIZARD["save_request"] | {"stops": ["940GZZLUKNG"]})
+
+    assert (refused.status_code, malformed.status_code) == (422, 400)
+    assert _bikes(app, at_location) is None
+    for degree in (PHONE["latitude"], PHONE["longitude"]):
+        assert str(degree) not in caplog.text
+        assert str(degree) not in refused.get_data(as_text=True) + malformed.get_data(as_text=True)
 
 
 # --- a ZIP code in the US -------------------------------------------------------------------------

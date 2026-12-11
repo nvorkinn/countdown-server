@@ -88,18 +88,23 @@ class PositionBody(NearPostcodesRequest):
 
 
 class PostcodeBody(SetupPostcodeRequest):
-    """The contract's SetupPostcodeRequest, but no postcode is an empty one, which isn't a postcode."""
+    """The contract's SetupPostcodeRequest, but no postcode is an empty one, which isn't a postcode.
+
+    A phone position that isn't one is none (_phone_position).
+    """
 
     model_config = ConfigDict(extra="ignore")
 
     postcode: str = ""
+    phone_position: Any = None
 
 
 class SaveBody(SetupSaveRequest):
     """The contract's SetupSaveRequest, but the postcode and the position are the view's to check.
 
     No postcode is an empty one, which isn't a postcode. A position that isn't one is none, and the postcode is saved
-    alone. Of more stops than a page offers, the first are saved (setup_location.MOST_STOPS).
+    alone; a phone position that isn't one is none too (_phone_position). Of more stops than a page offers, the first
+    are saved (setup_location.MOST_STOPS).
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -107,6 +112,7 @@ class SaveBody(SetupSaveRequest):
     postcode: str = ""
     latitude: Any = None
     longitude: Any = None
+    phone_position: Any = None
     stops: list[DepartureStop] | None = None
 
 
@@ -242,7 +248,8 @@ def postcode() -> ResponseReturnValue:
     postcode or a US ZIP code, `unknown` for one its source doesn't know and `unavailable` when it couldn't be asked,
     each with `us` for how to word it.
     """
-    typed = parsed_json(PostcodeBody).postcode.strip()
+    body = parsed_json(PostcodeBody)
+    typed = body.postcode.strip()
     try:
         found = setup_location.find_postcode(typed)
     except setup_location.NotAPostcodeError:
@@ -255,7 +262,7 @@ def postcode() -> ResponseReturnValue:
     stations, bus_stops = setup_location.stops_near(*position)
     saved = None
     if not stations and not bus_stops:
-        saved, status = _save(found["postcode"], position, [])
+        saved, status = _save(found["postcode"], position, [], _phone_position(body.phone_position))
         if status != HTTPStatus.OK:
             return saved, status
     return {"postcode": found, "stations": stations, "bus_stops": bus_stops, "saved": saved}
@@ -271,11 +278,13 @@ def postcode() -> ResponseReturnValue:
 def save() -> ResponseReturnValue:
     """Save the postcode, the weather's place at its position and the stops ticked, which ends the step.
 
-    Each stop as its result's `value` (DepartureStop). 422 `not_a_postcode` for a postcode that isn't one,
-    `unavailable` when it can't be checked or saved just now; 400 for a stop whose source isn't its id's.
+    The bike share is around the phone's position, else the postcode's. Each stop as its result's `value`
+    (DepartureStop). 422 `not_a_postcode` for a postcode that isn't one, `unavailable` when it can't be checked or
+    saved just now; 400 for a stop whose source isn't its id's.
     """
     body = parsed_json(SaveBody)
-    return _save(body.postcode, _position(body.latitude, body.longitude), body.stops or [])
+    position = _position(body.latitude, body.longitude)
+    return _save(body.postcode, position, body.stops or [], _phone_position(body.phone_position))
 
 
 @bp.post("/location/skip")
@@ -289,15 +298,22 @@ def skip() -> ResponseReturnValue:
 
 
 def _save(
-    postcode: str, position: tuple[float, float] | None, ticked: list[DepartureStop]
+    postcode: str,
+    position: tuple[float, float] | None,
+    ticked: list[DepartureStop],
+    phone: tuple[float, float] | None,
 ) -> tuple[dict[str, Any], int]:
-    """Save where the touchscreen is and end the step, answering what was set (SetupSaved); or why it can't be saved."""
+    """Save where the touchscreen is and end the step, answering what was set (SetupSaved); or why it can't be saved.
+
+    `position` is the postcode's and `phone` the phone's own: the bike share is around the phone's, else the postcode's.
+    """
     config = db.session.get_one(DeviceConfig, g.device_id)
     # The weather is the town's at the postcode's position. Not found, or not to be had just now, it stays as it was.
     place = _weather_place(*position) if position is not None else None
     try:
         # Refused, it isn't a postcode after all.
-        problem = "not_a_postcode" if setup_location.save(config, postcode, place, ticked) is not None else None
+        refused = setup_location.save(config, postcode, place, ticked, phone or position)
+        problem = "not_a_postcode" if refused is not None else None
     except setup_location.NotStopsError as error:
         # Not what the wizard was offered: a malformed body, in the API's usual words.
         db.session.rollback()
@@ -356,3 +372,10 @@ def _position(latitude: object, longitude: object) -> tuple[float, float] | None
     if lat is None or lon is None or abs(lat) > MAX_LATITUDE or abs(lon) > MAX_LONGITUDE:
         return None
     return lat, lon
+
+
+def _phone_position(posted: object) -> tuple[float, float] | None:
+    """Return a posted phone_position (BikePosition) as a position, or None for one that isn't, whatever else it has."""
+    if not isinstance(posted, dict):
+        return None
+    return _position(posted.get("latitude"), posted.get("longitude"))
