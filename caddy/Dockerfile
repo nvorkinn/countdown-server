@@ -4,9 +4,11 @@
 # challenge, the records are DNS-only (infra/cloudflare).
 FROM caddy:2.11.9-builder AS builder
 # golang.org/x/net raised past what Caddy 2.11.9 requires (v0.60.0) to v0.62.0, which fixes CVE-2026-78661 (a DoS in
-# x/net/html). Drop the --replace once a Caddy release requires v0.62.0 or later itself.
+# x/net/html). github.com/klauspost/compress raised past v1.20.1 to v1.20.5, which fixes CVE-2026-116591 (a DoS in
+# its zstd decoder). Drop each --replace once a Caddy release requires that version or later itself.
 RUN xcaddy build --with github.com/lucaslorentz/caddy-docker-proxy/v2@v2.13.1 \
-    --replace golang.org/x/net=golang.org/x/net@v0.62.0
+    --replace golang.org/x/net=golang.org/x/net@v0.62.0 \
+    --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.5
 
 FROM caddy:2.11.9-alpine
 # Alpine's security fixes the base image hasn't been rebuilt on yet (busybox CVE-2026-140044, openssl CVE-2026-107494
