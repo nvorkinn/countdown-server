@@ -39,24 +39,34 @@ ARG LAMETRO_VERSION
 RUN python /fetch_geodata.py lametro /geodata
 
 # The pmtiles CLI (protomaps/go-pmtiles), which the bikes map provider cuts the Bikes tab's maps with
-# (broker/services/bikes_map.py): a release's Linux build for the image's architecture, checked against the SHA-256
-# GitHub lists for that release's file before it is unpacked. Renovate doesn't bump it: a new version takes both
-# digests by hand, from `gh release view v<version> -R protomaps/go-pmtiles --json assets`.
-FROM --platform=$BUILDPLATFORM python:${UV_PYTHON}-slim AS pmtiles
+# (broker/services/bikes_map.py). Built from the source of a pinned release (its tag's archive, checked against its
+# SHA-256 before it is unpacked; v1.31.2 is commit a3e4951), not the release's own binary: that one is built with Go
+# 1.26.1 and modules that Trivy finds 47 fixed HIGH CVEs in (Go's stdlib, x/crypto, x/net, x/text, gRPC, OpenTelemetry's
+# SDK, go-jose). So, as caddy/Dockerfile does, it is built with the Go image below (Renovate bumps it) and those modules
+# raised to fixed versions, which go.sum and Go's checksum database check. Drop each raise once a go-pmtiles release
+# requires that version or later itself. Cross-compiled for the image's architecture on the build machine's.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS pmtiles
 ARG TARGETARCH
 ARG PMTILES_VERSION=1.31.2
-RUN case "$TARGETARCH" in \
-      amd64) arch=x86_64 sha256=3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f ;; \
-      arm64) arch=arm64 sha256=f8bd47e7ea866863489cad588fbaf2f31f42e5821f7a03f009b3769f05801cb1 ;; \
-      *) echo "No pmtiles build for $TARGETARCH" >&2; exit 1 ;; \
-    esac \
-    && python -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
-      "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/go-pmtiles_${PMTILES_VERSION}_Linux_${arch}.tar.gz" \
-      /pmtiles.tar.gz \
-    && printf '%s  %s\n' "$sha256" /pmtiles.tar.gz > /pmtiles.sha256 \
-    && sha256sum --check --strict /pmtiles.sha256 \
-    && mkdir /pmtiles \
-    && tar -xzf /pmtiles.tar.gz -C /pmtiles pmtiles
+ARG PMTILES_COMMIT=a3e4951ea6a0477b784c27c1dcbfd9c130878c5a
+ARG PMTILES_SOURCE_SHA256=022386795fae441dd35927e4061daaed8cda7e21ba0a2e2253c8fd0d85bc482f
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /src
+RUN curl -fsSL -o /source.tar.gz "https://github.com/protomaps/go-pmtiles/archive/refs/tags/v${PMTILES_VERSION}.tar.gz" \
+    && printf '%s  %s\n' "$PMTILES_SOURCE_SHA256" /source.tar.gz > /source.sha256 \
+    && sha256sum --check --strict /source.sha256 \
+    && tar -xzf /source.tar.gz --strip-components=1 \
+    && go get \
+      github.com/go-jose/go-jose/v4@v4.1.6 \
+      go.opentelemetry.io/otel/sdk@v1.44.0 \
+      golang.org/x/crypto@v0.58.0 \
+      golang.org/x/net@v0.62.0 \
+      golang.org/x/text@v0.43.0 \
+      google.golang.org/grpc@v1.83.2 \
+    && go mod tidy \
+    && GOOS=linux GOARCH="$TARGETARCH" go build -trimpath \
+      -ldflags "-s -w -X main.version=${PMTILES_VERSION} -X main.commit=${PMTILES_COMMIT}" \
+      -o /pmtiles/pmtiles .
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
