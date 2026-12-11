@@ -11,6 +11,7 @@ from broker.api_docs import ROUTE_DOCS_PATH, spec
 WITHOUT_SCHEMAS = {
     "devices.device_feed": "streams server-sent events, which SpecTree would read whole to check",
     "clips.get_clip_media": "streams the clip from the homeserver, which SpecTree would read whole to check",
+    "devices.get_bikes_map": "passes the map's file through in byte ranges, which SpecTree would read whole to check",
 }
 
 DOC_PAGES = ["/apidoc/openapi.json", "/apidoc/swagger/", "/apidoc/redoc/", "/apidoc/scalar/"]

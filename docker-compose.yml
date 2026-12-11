@@ -62,6 +62,8 @@ services:
       - broker_data:/app/data
       # The phone wizards' bundles (broker/services/wizard_bundles.py), which the broker unpacks here and Caddy serves.
       - countdown_wizard:/srv/wizard
+      # The Bikes tab's maps (broker/services/bikes_map.py), which the bikes map provider cuts and the broker serves.
+      - countdown_bikes_map:/srv/bikes-map:ro
     # Fetched from OpenBao by the deploy workflow, as are the other services' env_files.
     env_file:
       - broker.env
@@ -265,6 +267,26 @@ services:
     environment: *redis-url
     # A picture takes about a minute: let the one being made finish.
     stop_grace_period: 90s
+
+  # The bikes map provider (broker/providers/bikes_map.py): the Bikes tab's map round each touchscreen's bike-share
+  # position, cut with the pmtiles CLI from Protomaps' daily planet build when the position is new and again monthly,
+  # into the volume the broker serves getBikesMap from. broker.env for the key read_only_app needs; it opens the
+  # database read-only, so the data volume is mounted :ro.
+  bikes-map-provider:
+    <<: *release-image
+    image: ghcr.io/nvorkinn/countdown-server:${COUNTDOWN_SERVER_VERSION:-latest}
+    container_name: bikes-map-provider
+    logging: *logging
+    command: ["python", "-m", "broker.providers.bikes_map"]
+    volumes:
+      - broker_data:/app/data:ro
+      - countdown_bikes_map:/srv/bikes-map
+    env_file:
+      - broker.env
+      - redis.env
+    environment: *redis-url
+    # A cut takes seconds: let the one under way finish.
+    stop_grace_period: 30s
 
   # The glow provider (broker/providers/glow.py): each screen's Glowmarkt readings into Redis. It decrypts the
   # Glowmarkt passwords with the broker's key (broker.env), so they never leave the broker, and opens the database
@@ -633,6 +655,10 @@ volumes:
   # home-stack's, which mounts this volume by its name (read-only, at /srv/wizard).
   countdown_wizard:
     name: countdown_wizard
+  # The Bikes tab's maps, a file per bike-share position: cut again whenever one is missing, so nothing in it needs
+  # backing up. The bikes map provider writes it and the broker only reads it.
+  countdown_bikes_map:
+    name: countdown_bikes_map
   # Fixed names so the volumes don't depend on the compose project (directory) name.
   caddy_data:
     name: caddy_data

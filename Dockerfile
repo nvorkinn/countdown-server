@@ -38,6 +38,36 @@ FROM fetch AS lametro
 ARG LAMETRO_VERSION
 RUN python /fetch_geodata.py lametro /geodata
 
+# The pmtiles CLI (protomaps/go-pmtiles), which the bikes map provider cuts the Bikes tab's maps with
+# (broker/services/bikes_map.py). Built from the source of a pinned release (its tag's archive, checked against its
+# SHA-256 before it is unpacked; v1.31.2 is commit a3e4951), not the release's own binary: that one is built with Go
+# 1.26.1 and modules that Trivy finds 47 fixed HIGH CVEs in (Go's stdlib, x/crypto, x/net, x/text, gRPC, OpenTelemetry's
+# SDK, go-jose). So, as caddy/Dockerfile does, it is built with the Go image below (Renovate bumps it) and those modules
+# raised to fixed versions, which go.sum and Go's checksum database check. Drop each raise once a go-pmtiles release
+# requires that version or later itself. Cross-compiled for the image's architecture on the build machine's.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS pmtiles
+ARG TARGETARCH
+ARG PMTILES_VERSION=1.31.2
+ARG PMTILES_COMMIT=a3e4951ea6a0477b784c27c1dcbfd9c130878c5a
+ARG PMTILES_SOURCE_SHA256=022386795fae441dd35927e4061daaed8cda7e21ba0a2e2253c8fd0d85bc482f
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /src
+RUN curl -fsSL -o /source.tar.gz "https://github.com/protomaps/go-pmtiles/archive/refs/tags/v${PMTILES_VERSION}.tar.gz" \
+    && printf '%s  %s\n' "$PMTILES_SOURCE_SHA256" /source.tar.gz > /source.sha256 \
+    && sha256sum --check --strict /source.sha256 \
+    && tar -xzf /source.tar.gz --strip-components=1 \
+    && go get \
+      github.com/go-jose/go-jose/v4@v4.1.6 \
+      go.opentelemetry.io/otel/sdk@v1.44.0 \
+      golang.org/x/crypto@v0.58.0 \
+      golang.org/x/net@v0.62.0 \
+      golang.org/x/text@v0.43.0 \
+      google.golang.org/grpc@v1.83.2 \
+    && go mod tidy \
+    && GOOS=linux GOARCH="$TARGETARCH" go build -trimpath \
+      -ldflags "-s -w -X main.version=${PMTILES_VERSION} -X main.commit=${PMTILES_COMMIT}" \
+      -o /pmtiles/pmtiles .
+
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
 # The Python .tool-versions pins (UV_PYTHON, above), which the tests run on.
@@ -73,6 +103,7 @@ COPY --from=zctas /geodata/ geodata/
 COPY --from=zcta_shapes /geodata/ geodata/
 COPY --from=mta /geodata/ geodata/
 COPY --from=lametro /geodata/ geodata/
+COPY --from=pmtiles /pmtiles/pmtiles /usr/local/bin/pmtiles
 COPY broker/ broker/
 COPY wsgi.py gunicorn.conf.py ./
 

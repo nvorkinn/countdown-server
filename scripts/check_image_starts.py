@@ -39,6 +39,7 @@ STARTED = {
     "parcel-provider": "Starting the parcel provider",
     "background-provider": "Starting the background provider",
     "nrk-provider": "Starting the nrk provider",
+    "bikes-map-provider": "Starting the bikes map provider",
 }
 
 # Stand-ins for what the deploy fetches from OpenBao into each env_file: the secrets broker.create_app() and
@@ -96,7 +97,7 @@ def compose_services(image: str) -> dict[str, dict]:
 
 # The compose file's named volumes this can start a service with, each as a directory in the deploy directory (a bind
 # on the host, like the real one).
-VOLUME_DIRECTORIES = {"broker_data": "./data", "countdown_wizard": "./wizard"}
+VOLUME_DIRECTORIES = {"broker_data": "./data", "countdown_wizard": "./wizard", "countdown_bikes_map": "./bikes-map"}
 
 
 def run_options(name: str, service: dict, deploy_dir: Path) -> list[str]:

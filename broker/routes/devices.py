@@ -15,7 +15,8 @@ so whoever saved last isn't overwritten unseen.
 
 A touchscreen draws its own weather, arrivals and notices from the store (GET /weather, /arrivals and /notices), and
 its Podcasts tab's shows (GET /podcasts), or reads all four live as server-sent events (GET /feed, services/feed.py);
-and its bikes card's and Bikes tab's bikes and scooters (GET /bikes), which aren't in the feed.
+and its bikes card's and Bikes tab's bikes and scooters (GET /bikes), which aren't in the feed, and the Bikes tab's map
+(GET /bikes/map, a PMTiles archive read in byte ranges, services/bikes_map.py).
 An episode's audio and the owner's progress on it are read from NRK as it's asked (GET
 /podcasts/<show>/episodes/<episode>), and the position it reaches is passed back to NRK (PUT .../progress), with the
 owner's NRK session (services/nrk_session.py), which stays here.
@@ -44,6 +45,8 @@ Each route but the feed, which streams, declares its request and answers with th
 
 import dataclasses
 import functools
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import requests
@@ -77,6 +80,8 @@ from pydantic import ConfigDict, RootModel
 from redis import RedisError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from werkzeug.exceptions import RequestedRangeNotSatisfiable
+from werkzeug.wsgi import FileWrapper
 
 from broker.api_docs import ErrorBody, parsed_json, spec
 from broker.api_docs import Response as Answers
@@ -90,6 +95,7 @@ from broker.routes.pages import _contract_errors, _publish_saved, _write_subscri
 from broker.services import (
     accounts,
     assignments,
+    bikes_map,
     config_sections,
     config_store,
     feed,
@@ -105,6 +111,7 @@ from broker.services import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from typing import BinaryIO
 
     from flask.typing import ResponseReturnValue
     from redis import Redis
@@ -766,6 +773,63 @@ def arrivals(device_id: str) -> ResponseReturnValue:
 def bikes(device_id: str) -> ResponseReturnValue:
     """Answer the device's nearby bikes and scooters (DeviceBikes): what the store has at its bike-share position."""
     return _panel(panels.bikes, device_id)
+
+
+# How much of a map is read from disk at a time as it's answered.
+MAP_CHUNK = 64 * 1024
+
+
+@bp.get("/bikes/map")
+@require_device_auth
+def get_bikes_map(device_id: str) -> ResponseReturnValue:
+    """Answer the map round the device's bike-share position (getBikesMap): a PMTiles archive, in byte ranges.
+
+    Not declared with spec.validate: it passes a file through, which SpecTree would read whole. A Range is answered
+    with those bytes (206), one starting past the end (or not a single range of bytes) with 416 and the archive's size,
+    and a request without one with the whole archive. The ETag is strong and changes with each cut, as each cut is a
+    new file renamed into place. 404 with bike share off, no position or no map cut yet; 409 and 503 as getBikes.
+    """
+    store = current_app.extensions["redis"]
+    try:
+        position = panels.bikes_position(store, device_id)
+    except panels.NotPairedError:
+        return jsonify(error="the device isn't paired yet"), 409
+    except RedisError as error:
+        current_app.logger.warning("Couldn't read a device's config from Redis: %s", type(error).__name__)
+        return with_retry_after(jsonify(error="the store couldn't be reached"), 5), 503
+    if position is None:
+        return jsonify(error="bike share is off, or has no position"), 404
+    try:
+        archive = bikes_map.path(Path(current_app.config["BIKES_MAP_ROOT"]), position).open("rb")
+    except FileNotFoundError:
+        return jsonify(error="the map isn't cut yet; try again in a few minutes"), 404
+    return _map_answer(archive)
+
+
+def _map_answer(archive: BinaryIO) -> Response:
+    """Answer an open map as asked: whole, or the one range of it the Range header asks for.
+
+    Its size and ETag are the open file's own (fstat), so a cut renamed into place while it's read never pairs one
+    cut's ETag with another's bytes. Werkzeug's own FileWrapper, not the server's: it can seek to a range's start.
+    """
+    stat = os.fstat(archive.fileno())
+    answer = Response(FileWrapper(archive, MAP_CHUNK), mimetype=bikes_map.MEDIA_TYPE, direct_passthrough=True)
+    answer.content_length = stat.st_size
+    # Strong (set_etag's default): a PMTiles reader drops a weak one, and with it its check that the cut is the same.
+    answer.set_etag(f"{stat.st_ino:x}-{stat.st_mtime_ns:x}-{stat.st_size:x}")
+    # Only for the device that asked, and checked again before a cached copy is used.
+    answer.cache_control.private = True
+    answer.cache_control.no_cache = True
+    try:
+        answer.make_conditional(request, accept_ranges=True, complete_length=stat.st_size)
+    except RequestedRangeNotSatisfiable:
+        answer.close()
+        refused = jsonify(error="the range isn't one range of bytes within the map")
+        refused.status_code = 416
+        refused.headers["Content-Range"] = f"bytes */{stat.st_size}"
+        refused.headers["Accept-Ranges"] = "bytes"
+        return refused
+    return answer
 
 
 @bp.get("/notices")

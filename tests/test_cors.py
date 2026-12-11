@@ -52,6 +52,8 @@ def touchscreen(app, client):
         ("/api/devices/soloist", "GET"),
         # The bikes card's and Bikes tab's, which the app asks for once a minute.
         ("/api/devices/bikes", "GET"),
+        # The Bikes tab's map, which a PMTiles reader reads in byte ranges (Range).
+        ("/api/devices/bikes/map", "GET"),
         ("/api/stops/search", "GET"),
         ("/api/places/search", "GET"),
         ("/api/places/here", "GET"),
@@ -74,7 +76,7 @@ def test_the_app_is_answered_a_preflight_without_a_secret(anonymous_client, path
     assert response.headers["Access-Control-Allow-Origin"] == APP_ORIGIN
     assert method in response.headers["Access-Control-Allow-Methods"]
     allowed = {name.strip() for name in response.headers["Access-Control-Allow-Headers"].split(",")}
-    assert allowed == {"Authorization", "Content-Type", "If-Match", "If-None-Match"}
+    assert allowed == {"Authorization", "Content-Type", "If-Match", "If-None-Match", "Range"}
     assert int(response.headers["Access-Control-Max-Age"]) > 0
     assert "Access-Control-Allow-Credentials" not in response.headers
     assert "Origin" in response.vary
@@ -85,7 +87,9 @@ def test_the_app_can_read_its_config_and_its_version(touchscreen, anonymous_clie
 
     assert response.status_code == 200
     assert response.headers["Access-Control-Allow-Origin"] == APP_ORIGIN
-    assert response.headers["Access-Control-Expose-Headers"] == "ETag"
+    exposed = {name.strip() for name in response.headers["Access-Control-Expose-Headers"].split(",")}
+    # The map's Content-Range and Accept-Ranges too (getBikesMap).
+    assert exposed == {"ETag", "Content-Range", "Accept-Ranges"}
     assert "Access-Control-Allow-Methods" not in response.headers  # only on a preflight
     assert "Origin" in response.vary
 
