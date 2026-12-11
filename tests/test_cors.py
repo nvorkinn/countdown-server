@@ -50,6 +50,8 @@ def touchscreen(app, client):
         ("/api/devices/spotify/token", "GET"),
         ("/api/devices/account", "GET"),
         ("/api/devices/soloist", "GET"),
+        # The bikes card's and Bikes tab's, which the app asks for once a minute.
+        ("/api/devices/bikes", "GET"),
         ("/api/stops/search", "GET"),
         ("/api/places/search", "GET"),
         ("/api/places/here", "GET"),
