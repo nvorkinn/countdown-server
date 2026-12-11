@@ -575,12 +575,13 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
 
     html = client.get("/device").get_data(as_text=True)
 
-    # What the tablet shows (the time format, departures, weather, notice board and parcels), then its own style,
-    # display, lyrics, how soon it mentions a holiday, its podcasts and the lights it may control.
+    # What the tablet shows (the time format, departures and its bike share, weather, notice board and parcels), then
+    # its own style, display, lyrics, how soon it mentions a holiday, its podcasts and the lights it may control.
     titles = re.findall(r'<h2 class="card-title">([^<]+)</h2>', html)
     assert titles == [
         "General",
         "Departures",
+        "Bike share",
         "Weather",
         "Notice board",
         "Parcels",
@@ -600,7 +601,7 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
     assert re.findall(r'id="lyrics_align_(\w+)"[^>]*checked', html) == ["left"]
     # Its language, and as its music is its own, no integrations but its parcel notices and its podcasts.
     assert re.findall(r'id="language_(\w+)"[^>]*checked', html) == ["en"]
-    assert re.findall(r'name="(\w+_enabled)"', html) == ["parcels_enabled", "podcasts_enabled"]
+    assert re.findall(r'name="(\w+_enabled)"', html) == ["bikes_enabled", "parcels_enabled", "podcasts_enabled"]
     # Nor an e-paper screen's pages of stops.
     assert "Two stops to a page" not in html
     assert "data-pages" not in html
@@ -655,6 +656,54 @@ def test_a_touchscreens_page_lists_the_lights_it_may_control(app, client):
         "lights_name",
     }
     assert 'type="password"' not in lights
+
+
+def _bikes_section(html: str) -> str:
+    return html[html.index('data-section="bikes"') :].split("</section>", maxsplit=1)[0]
+
+
+def test_a_touchscreens_page_has_its_bike_share_off_with_no_position_until_its_set(app, client):
+    device_id = _paired(app, client)
+    postcode = TOUCHSCREEN["config"]["notice_board"]["postcode"]
+    with app.app_context():
+        db.session.get_one(DeviceConfig, device_id).postcode = postcode
+        db.session.commit()
+
+    html = client.get("/device").get_data(as_text=True)
+
+    bikes = _bikes_section(html)
+    assert not re.search(r'name="bikes_enabled"[^>]*checked', bikes)
+    assert re.findall(r'name="bikes_(latitude|longitude)" value="([^"]*)"', bikes) == [
+        ("latitude", ""),
+        ("longitude", ""),
+    ]
+    # The fields start at its notice board postcode's centre, which the page's script asks the postcode lookup for.
+    assert f'data-postcode="{postcode}"' in bikes
+    assert 'data-lookup-url="/api/postcodes/lookup"' in bikes
+    assert "static/touchscreen_bikes.js" in html
+
+
+def test_a_touchscreens_page_shows_its_bike_share_as_saved(app, client):
+    device_id = _paired(app, client)
+    with app.app_context():
+        config = db.session.get_one(DeviceConfig, device_id)
+        config.bikes = fixtures.load("device_bikes.json")["devices"][0]["bikes_config"]
+        db.session.commit()
+
+    html = client.get("/device").get_data(as_text=True)
+
+    bikes = _bikes_section(html)
+    assert re.search(r'name="bikes_enabled"[^>]*checked', bikes)
+    # As saved, not rounded: the store's member is rounded, not the position.
+    assert re.findall(r'name="bikes_(latitude|longitude)" value="([^"]*)"', bikes) == [
+        ("latitude", "40.75803"),
+        ("longitude", "-73.98547"),
+    ]
+    assert set(re.findall(r'<input[^>]*\sname="([^"]+)"', bikes)) == {
+        "bikes_enabled",
+        "bikes_latitude",
+        "bikes_longitude",
+    }
 
 
 def test_a_touchscreen_that_can_set_its_brightness_has_the_setting_on_its_page(app, client):

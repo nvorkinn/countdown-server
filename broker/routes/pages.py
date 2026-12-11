@@ -1015,11 +1015,13 @@ def _seen_ago(seen: datetime | None, now: datetime) -> str | None:
 PAGE_SECTIONS: dict[DeviceType, tuple[str | tuple[str, str], ...]] = {
     "epaper": ("general", "style_epaper", "layout", ("weather", "notice_board"), "arrivals", "integrations", "screen"),
     # What the tablet shows and nothing else: no integrations (its music is its own) but its parcel notices. The page's
-    # sections follow the config's: the flat fields (general), its panels and parcels, then its style, display
-    # and lyrics, how soon it mentions a holiday, and the lights it may control.
+    # sections follow the config's: the flat fields (general), its panels (its bike share after its departures, as its
+    # card follows theirs) and parcels, then its style, display and lyrics, how soon it mentions a holiday, and the
+    # lights it may control.
     "touchscreen": (
         "general",
         "arrivals",
+        "bikes",
         ("weather", "notice_board"),
         "parcels",
         "style_touchscreen",
@@ -1106,6 +1108,8 @@ def _render_device_config(device_id: str, errors: list[str] | None = None) -> st
         lights_max=LIGHTS_MAX,
         light_name_max=LIGHT_NAME_MAX,
         home_assistant_url_max=config_sections.HOME_ASSISTANT_URL_MAX,
+        # Its bike share, as saved (the config's TouchscreenBikes), or None: off, and no position yet.
+        bikes=config.bikes,
         display_seen=_seen_ago(device.display_last_seen_at, now),
         screen_label=screen_label(device),
         has_frame=drawn is not None,
