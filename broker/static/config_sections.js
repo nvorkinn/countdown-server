@@ -31,6 +31,9 @@
         lights_home_assistant_url: lights,
         lights_entity_id: lights,
         lights_name: lights,
+        bikes_enabled: bikes,
+        bikes_latitude: bikes,
+        bikes_longitude: bikes,
         postcode: noticeBoard,
         address: noticeBoard,
         parcels_enabled: parcels,
@@ -99,6 +102,18 @@
             name: card.querySelector('[name="lights_name"]').value,
         }));
         return ["lights", window.lightsSection(form.elements.lights_home_assistant_url.value, rows)];
+    }
+
+    // The switch and the home position (touchscreen_bikes.js, which says what's wrong with the position).
+    function bikes() {
+        return [
+            "bikes",
+            window.bikesSection(
+                form.elements.bikes_enabled.checked,
+                form.elements.bikes_latitude.value,
+                form.elements.bikes_longitude.value,
+            ),
+        ];
     }
 
     function parcels() {

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from html import unescape
 
 from countdown_api import fixtures
+from countdown_api import keys as store_keys
 from countdown_api.models import ConfigResponse, DeviceRegistration, TouchscreenConfig
 from pydantic import TypeAdapter
 
@@ -321,6 +322,31 @@ def test_a_save_without_lights_keeps_them_and_a_null_turns_them_off(app, client)
         assert db.session.get_one(DeviceConfig, device_id).lights is None
 
 
+def test_a_save_without_bike_share_keeps_it_and_a_change_to_it_is_subscribed(app, client):
+    bikes = fixtures.load("device_bikes.json")["devices"][0]["bikes_config"]
+    sub = store_keys.subscription(store_keys.BIKES)
+    device_id = _paired(app, client)
+    with app.app_context():
+        db.session.get_one(DeviceConfig, device_id).bikes = bikes
+        db.session.commit()
+    # An older touchscreen's save, from before the config had bike share.
+    sent = {key: value for key, value in _saved_with(client, clock_format="12h").items() if key != "bikes"}
+
+    response = client.put(CONFIG_URL, json=sent, headers=_auth())
+
+    assert (response.status_code, response.get_json()["bikes"]) == (200, bikes)
+    # Moved a few streets, it's subscribed where it is now; sent as null, bike share is off.
+    moved = {"enabled": True, "position": {"latitude": 40.7527, "longitude": -73.9772}}
+    response = client.put(CONFIG_URL, json=_saved_with(client, bikes=moved), headers=_auth())
+    assert (response.status_code, response.get_json()["bikes"]) == (200, moved)
+    assert app.extensions["redis"].sets[sub] == {"40.7527,-73.9772"}
+    response = client.put(CONFIG_URL, json=_saved_with(client, bikes=None), headers=_auth())
+    assert (response.status_code, response.get_json()["bikes"]) == (200, None)
+    assert sub not in app.extensions["redis"].sets
+    with app.app_context():
+        assert db.session.get_one(DeviceConfig, device_id).bikes is None
+
+
 def test_a_save_with_lights_the_contract_or_the_server_doesnt_allow_is_refused(app, client):
     device_id = _paired(app, client)
     lights = TOUCHSCREEN["save"]["lights"]
@@ -482,7 +508,7 @@ def test_a_save_that_changes_what_only_the_settings_site_does_is_refused(app, cl
     ):
         response = client.put(CONFIG_URL, json=wrong, headers=_auth())
         assert response.status_code == 400
-        assert "only clock_format" in response.get_json()["error"]
+        assert "only bikes, clock_format" in response.get_json()["error"]
 
     with app.app_context():
         assert db.session.get_one(DeviceConfig, device_id).theme == "day"
@@ -549,12 +575,13 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
 
     html = client.get("/device").get_data(as_text=True)
 
-    # What the tablet shows (the time format, departures, weather, notice board and parcels), then its own style,
-    # display, lyrics, how soon it mentions a holiday, its podcasts and the lights it may control.
+    # What the tablet shows (the time format, departures and its bike share, weather, notice board and parcels), then
+    # its own style, display, lyrics, how soon it mentions a holiday, its podcasts and the lights it may control.
     titles = re.findall(r'<h2 class="card-title">([^<]+)</h2>', html)
     assert titles == [
         "General",
         "Departures",
+        "Bike share",
         "Weather",
         "Notice board",
         "Parcels",
@@ -574,7 +601,7 @@ def test_a_touchscreens_page_has_its_settings_and_not_the_pools(app, client):
     assert re.findall(r'id="lyrics_align_(\w+)"[^>]*checked', html) == ["left"]
     # Its language, and as its music is its own, no integrations but its parcel notices and its podcasts.
     assert re.findall(r'id="language_(\w+)"[^>]*checked', html) == ["en"]
-    assert re.findall(r'name="(\w+_enabled)"', html) == ["parcels_enabled", "podcasts_enabled"]
+    assert re.findall(r'name="(\w+_enabled)"', html) == ["bikes_enabled", "parcels_enabled", "podcasts_enabled"]
     # Nor an e-paper screen's pages of stops.
     assert "Two stops to a page" not in html
     assert "data-pages" not in html
@@ -629,6 +656,54 @@ def test_a_touchscreens_page_lists_the_lights_it_may_control(app, client):
         "lights_name",
     }
     assert 'type="password"' not in lights
+
+
+def _bikes_section(html: str) -> str:
+    return html[html.index('data-section="bikes"') :].split("</section>", maxsplit=1)[0]
+
+
+def test_a_touchscreens_page_has_its_bike_share_off_with_no_position_until_its_set(app, client):
+    device_id = _paired(app, client)
+    postcode = TOUCHSCREEN["config"]["notice_board"]["postcode"]
+    with app.app_context():
+        db.session.get_one(DeviceConfig, device_id).postcode = postcode
+        db.session.commit()
+
+    html = client.get("/device").get_data(as_text=True)
+
+    bikes = _bikes_section(html)
+    assert not re.search(r'name="bikes_enabled"[^>]*checked', bikes)
+    assert re.findall(r'name="bikes_(latitude|longitude)" value="([^"]*)"', bikes) == [
+        ("latitude", ""),
+        ("longitude", ""),
+    ]
+    # The fields start at its notice board postcode's centre, which the page's script asks the postcode lookup for.
+    assert f'data-postcode="{postcode}"' in bikes
+    assert 'data-lookup-url="/api/postcodes/lookup"' in bikes
+    assert "static/touchscreen_bikes.js" in html
+
+
+def test_a_touchscreens_page_shows_its_bike_share_as_saved(app, client):
+    device_id = _paired(app, client)
+    with app.app_context():
+        config = db.session.get_one(DeviceConfig, device_id)
+        config.bikes = fixtures.load("device_bikes.json")["devices"][0]["bikes_config"]
+        db.session.commit()
+
+    html = client.get("/device").get_data(as_text=True)
+
+    bikes = _bikes_section(html)
+    assert re.search(r'name="bikes_enabled"[^>]*checked', bikes)
+    # As saved, not rounded: the store's member is rounded, not the position.
+    assert re.findall(r'name="bikes_(latitude|longitude)" value="([^"]*)"', bikes) == [
+        ("latitude", "40.75803"),
+        ("longitude", "-73.98547"),
+    ]
+    assert set(re.findall(r'<input[^>]*\sname="([^"]+)"', bikes)) == {
+        "bikes_enabled",
+        "bikes_latitude",
+        "bikes_longitude",
+    }
 
 
 def test_a_touchscreen_that_can_set_its_brightness_has_the_setting_on_its_page(app, client):

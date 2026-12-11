@@ -1,0 +1,29 @@
+{# A touchscreen's bike share (the config's TouchscreenBikes): whether its bikes card and Bikes tab show, and the
+   position they're around, usually the home's front door. With no position saved, the fields start at the centre of
+   the notice board's postcode (touchscreen_bikes.js), which is only saved once the switch or a field changes. The
+   section's value is touchscreen_bikes.js's too. #}
+<section class="section" data-section="bikes" data-postcode="{{ config.postcode or '' }}" data-lookup-url="{{ url_for('location.lookup_postcode') }}">
+    <header class="card-header">
+        <h2 class="card-title">Bike share</h2>
+    </header>
+    <div class="checkbox-group">
+        <input type="checkbox" id="bikes_enabled" name="bikes_enabled" {% if bikes and bikes.enabled %}checked{% endif %}>
+        <label for="bikes_enabled">Show the bikes and scooters nearby</label>
+    </div>
+    <fieldset class="form-group">
+        <legend class="form-legend">Home position</legend>
+        <div class="departures-grid">
+            <div>
+                <label class="field-caption" for="bikes_latitude">Latitude</label>
+                <input type="text" inputmode="decimal" id="bikes_latitude" name="bikes_latitude" value="{{ bikes.position.latitude if bikes and bikes.position else '' }}" placeholder="e.g. 51.4893" maxlength="20" autocomplete="off" aria-describedby="bikes_hint">
+            </div>
+            <div>
+                <label class="field-caption" for="bikes_longitude">Longitude</label>
+                <input type="text" inputmode="decimal" id="bikes_longitude" name="bikes_longitude" value="{{ bikes.position.longitude if bikes and bikes.position else '' }}" placeholder="e.g. -0.0997" maxlength="20" autocomplete="off" aria-describedby="bikes_hint">
+            </div>
+        </div>
+        <p id="bikes_prefilled" class="form-hint" hidden>Filled in from the centre of your postcode. Move it to your front door, then turn bike share on.</p>
+        <p id="bikes_hint" class="form-hint">Where the touchscreen looks for shared bikes and scooters, within a kilometre, from any bike-share scheme there. Usually your front door, in degrees: a map app shows the two numbers for a spot you press and hold.</p>
+    </fieldset>
+</section>
+<script src="{{ url_for('static', filename='touchscreen_bikes.js') }}"></script>

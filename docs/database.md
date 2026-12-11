@@ -64,6 +64,7 @@ erDiagram
         bool energy_enabled
         json tfl_stop_ids "TfL and Entur ids"
         json lights "a touchscreen's Home Assistant lights, or null"
+        json bikes "a touchscreen's bike share (on, and its position), or null"
         string orientation "vertical or horizontal"
         int width
         int height

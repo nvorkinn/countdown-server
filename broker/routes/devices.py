@@ -14,7 +14,8 @@ answer carries the config's version as its ETag, and a section's save needs it b
 so whoever saved last isn't overwritten unseen.
 
 A touchscreen draws its own weather, arrivals and notices from the store (GET /weather, /arrivals and /notices), and
-its Podcasts tab's shows (GET /podcasts), or reads all four live as server-sent events (GET /feed, services/feed.py).
+its Podcasts tab's shows (GET /podcasts), or reads all four live as server-sent events (GET /feed, services/feed.py);
+and its bikes card's and Bikes tab's bikes and scooters (GET /bikes), which aren't in the feed.
 An episode's audio and the owner's progress on it are read from NRK as it's asked (GET
 /podcasts/<show>/episodes/<episode>), and the position it reaches is passed back to NRK (PUT .../progress), with the
 owner's NRK session (services/nrk_session.py), which stays here.
@@ -50,6 +51,7 @@ from countdown_api.models import (
     ConfigResponse,
     DeviceAccount,
     DeviceArrivals,
+    DeviceBikes,
     DeviceNotices,
     DeviceRegistered,
     DeviceRegistration,
@@ -116,8 +118,11 @@ TAILSCALE_MACHINES_URL = "https://login.tailscale.com/admin/machines"
 # ConfigResponse's members, by their tag, `type`.
 CONFIGS = {"epaper": EpaperConfig, "touchscreen": TouchscreenConfig}
 # What a touchscreen's own settings panel changes, and so what a PUT may: its look, when it sleeps, its clock, its
-# language, how it shows lyrics, how soon it mentions a holiday, its Podcasts tab, and the lights it may control.
-SAVED_HERE = frozenset({"clock_format", "language", "style", "display", "lyrics", "holidays", "podcasts", "lights"})
+# language, how it shows lyrics, how soon it mentions a holiday, its Podcasts tab, the lights it may control, and its
+# bike share.
+SAVED_HERE = frozenset(
+    {"clock_format", "language", "style", "display", "lyrics", "holidays", "podcasts", "lights", "bikes"}
+)
 # What a PUT sends back as it came and is never saved from it, whatever it says: the update channel, which only an
 # admin sets (routes/admin.py). So a save made before an admin's change, sending the old one, still saves the rest.
 IGNORED_HERE = frozenset({"update_channel"})
@@ -298,6 +303,9 @@ def _save_own(config: DeviceConfig, sent: EpaperConfig | TouchscreenConfig, chan
     # Left out, its Podcasts tab stays as it's saved.
     if sent.podcasts is not None:
         config_sections.set_section(config, "podcasts", sent.podcasts)
+    # A device that doesn't know bike share yet sends none: it keeps what's saved. A sent null is off.
+    if "bikes" in sent.model_fields_set:
+        config_sections.set_section(config, "bikes", sent.bikes)
     # A device that doesn't know lights yet sends none: it keeps what's saved. A sent null is no light controls.
     # Last, as the one that may be refused (an address that isn't a Home Assistant's).
     if "lights" in sent.model_fields_set:
@@ -336,14 +344,16 @@ def put_config(device_id: str) -> ResponseReturnValue:
         for name in type(current).model_fields.keys() - IGNORED_HERE
         if name in sent.model_fields_set and getattr(sent, name) != getattr(current, name)
     )
-    podcasts_turned = "podcasts" in changed
+    # What the providers fetch for it changes with its podcasts and its bike share.
+    subscribed = bool({"podcasts", "bikes"} & set(changed))
     if reason := _save_own(config, sent, changed):
         db.session.rollback()
         return jsonify(error=reason), 400
     db.session.commit()
     # Every screen's copy, as a save on the settings site does (the render pool never draws a touchscreen, so there's
-    # nothing to queue). A change to its podcasts is the NRK provider's to read, from the subscriptions.
-    if podcasts_turned:
+    # nothing to queue). A change to its podcasts is the NRK provider's to read, and to its bike share the bike-share
+    # provider's, from the subscriptions.
+    if subscribed:
         _write_subscriptions_to_redis()
     config_store.publish_all()
     return _saved(config)
@@ -388,7 +398,7 @@ def put_config_section(device_id: str, section: str, *, by_device: bool) -> Resp
     if config_sections.version_of(current) not in _etags(if_match):
         return _stale()
     body = request.get_json(silent=True)
-    # A null clears a section that may be none (lights); for any other, and for a body that isn't JSON, a 400.
+    # A null clears a section that may be none (lights, bikes); for any other, and for a body that isn't JSON, a 400.
     cleared = section in config_sections.NULLABLE and request.get_data().strip() == b"null"
     try:
         if body is None and not cleared:
@@ -748,6 +758,14 @@ def weather(device_id: str) -> ResponseReturnValue:
 def arrivals(device_id: str) -> ResponseReturnValue:
     """Answer the device's live arrivals (DeviceArrivals): each of its stops' departures, as the store has them."""
     return _panel(panels.arrivals, device_id)
+
+
+@bp.get("/bikes")
+@require_device_auth
+@spec.validate(resp=Answers(HTTP_200=DeviceBikes, HTTP_409=ErrorBody, HTTP_503=ErrorBody))
+def bikes(device_id: str) -> ResponseReturnValue:
+    """Answer the device's nearby bikes and scooters (DeviceBikes): what the store has at its bike-share position."""
+    return _panel(panels.bikes, device_id)
 
 
 @bp.get("/notices")
